@@ -1,0 +1,88 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "雁信",
+  "version": "0.1.63",
+  "identifier": "dev.maildesk.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "beforeBuildCommand": "pnpm build",
+    "devUrl": "http://localhost:1420",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "visible": false,
+        "devtools": true,
+        "title": "雁信",
+        "width": 1380,
+        "height": 900,
+        "minWidth": 680,
+        "minHeight": 650,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data: blob: http: https: anser-image:; font-src 'self' data: https: anser-font:; style-src 'self' 'unsafe-inline' anser-style:; connect-src ipc: http://ipc.localhost; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'",
+      "capabilities": ["main", "external-mail"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "12.0",
+      "signingIdentity": "-",
+      "infoPlist": "Info.plist"
+    },
+    "createUpdaterArtifacts": true,
+    "fileAssociations": [
+      {
+        "ext": ["eml"],
+        "name": "EML 邮件文件",
+        "mimeType": "message/rfc822",
+        "contentTypes": ["com.apple.mail.email"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["emlx"],
+        "name": "Apple Mail 邮件文件",
+        "mimeType": "message/x-emlx",
+        "contentTypes": ["com.apple.mail.emlx"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["msg"],
+        "name": "Outlook 邮件文件",
+        "mimeType": "application/vnd.ms-outlook",
+        "contentTypes": ["org.ansermail.outlook-message"],
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
+    "resources": {
+      "../LICENSE": "LICENSE",
+      "../NOTICE": "NOTICE",
+      "../docs/LICENSING.md": "LICENSING.md",
+      "../docs/licenses/shadcn-ui-MIT.txt": "licenses/shadcn-ui-MIT.txt"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENERTZERDE4MUIwQ0U2M0QKUldROTVnd2JHTjNtemF3ZTUzWXFTZDRUM1VZdm8vZStZV2l6WXNHYTRMcGxGaUIxZ1RuWUtSWEkK",
+      "endpoints": [
+        "https://github.com/ansermail/anser/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}
