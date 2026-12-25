@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils";
 import { Workbench } from "@/components/workbench";
 import type { WorkItem } from "@/lib/workbench";
 import { AiEnabledContext, useAiPreference } from "@/hooks/use-ai-preference";
+import { AiPreference } from "./components/ai-preference";
 import { mailAiSettingsEvent } from "@/lib/mail-ai";
 import { DesktopTitlebar } from "./components/desktop-titlebar";
 import {
@@ -4178,6 +4179,7 @@ export default function App({
                           void changeMailTabsEnabled(enabled)
                         }
                       />
+                      <AiPreference preference={aiPreference} />
                       <StorageTools testMailId={selected} />
                       <ReadingCacheSettings />
                       <NetworkProxySettings />

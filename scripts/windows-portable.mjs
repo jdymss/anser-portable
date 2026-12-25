@@ -55,7 +55,8 @@ const readme = `雁信（Anser）定制绿色便携版 v${version}
    - 默认仅对显式配置的服务器放宽 TLS 校验，绝不全局关闭 SSL 验证。
    - 可在「设置 → 安全、证书信任与 SSL 白名单」中探测并固定信任自签名证书、
      添加忽略 SSL 错误白名单或导入自定义根证书 CA。
-5. 本定制版已取消全部 AI 功能。
+5. 本定制版完整保留原作者 ansermail/anser 全部功能（含默认自动本地存档与 AI/翻译等），
+   仅在此基础上增加 Windows 绿色便携模式与应用内证书信任 / SSL 白名单。
 `;
 fs.writeFileSync(path.join(stageDir, "使用说明.txt"), readme, "utf8");
 

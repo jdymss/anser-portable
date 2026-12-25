@@ -2,15 +2,13 @@
 
 > **原作声明与致谢**：本分支基于 **[ansermail/anser](https://github.com/ansermail/anser)**（原作者 / 贡献者：`Anser contributors`，Copyright © 2026）进行二次开发。完整版权与许可条款请以原项目 [LICENSE](../LICENSE)、[NOTICE](../NOTICE) 及 [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) 为准（个人自用免费，企业统一部署、商业集成或销售需另行取得原作者书面授权）。
 
-本分支围绕以下四项需求定制：
+本分支**完整保留原项目全部功能**（含多账号、默认本地 `.eml` 自动存档、双语翻译与 AI 助手、规则引擎、插件平台等），仅在此基础上新增以下两项增强：
 
-1. **取消全部 AI 功能**：前后端均已禁用 AI 开关与 AI 请求入口（`models.rs` 默认 `ai_enabled = false`，`translation.rs` 与 `translation/mail_ai.rs` 拦截调用，前端 `use-ai-preference.ts` 固定返回禁用状态并隐藏设置开关）。
-2. **邮件自动存储到本地**：保留并默认启用 Anser 内置本地存档机制（`save_locally = true`），原始邮件自动按 SHA-256 原子写入 `<数据目录>/archive/<hash>.eml`。
-3. **Windows 桌面客户端 + 绿色便携版（Portable）**：
+1. **Windows 桌面客户端 + 绿色便携版（Portable）**：
    - 新增 `src-tauri/src/portable.rs`：当可执行文件同目录存在 `portable.flag`、`.portable` 或 `data/` 目录时自动启用便携模式。
    - 便携模式下：SQLite、邮件存档、日志、证书信任配置（`tls-trust.json`）、加密凭据库（`credentials.vault` 与 `.vault.key`）以及 Windows WebView2 缓存（`WEBVIEW2_USER_DATA_FOLDER=./data/webview2`）全部保存在程序目录下的 `./data/`。
    - 新增打包脚本 `scripts/windows-portable.mjs`，生成 `Anser-Portable-<version>-win-x64.zip`。
-4. **应用内证书信任管理 + 忽略 SSL/证书错误白名单**：
+2. **应用内证书信任管理 + 忽略 SSL/证书错误白名单**：
    - 新增 `src-tauri/src/tls_trust.rs`，数据持久化于 `<数据目录>/tls-trust.json`。
    - 严格按 `host:port` 精确作用域生效，绝不全局关闭 TLS/SSL 校验。
    - 支持：

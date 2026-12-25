@@ -1,13 +1,56 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { call, native } from "@/lib/api";
+import type { Preferences } from "@/lib/types";
 
-// 当前定制版已取消所有 AI 功能，上下文与 Hook 始终返回禁用状态。
-export const AiEnabledContext = createContext(false);
+const aiEnabledEvent = "anser-ai-enabled-changed";
+export const AiEnabledContext = createContext(true);
 export const useAiEnabled = () => useContext(AiEnabledContext);
 
-export function useAiPreference(_demo: boolean) {
-  async function change(_enabled: boolean) {
-    // AI 功能已禁用，忽略修改请求。
+export function useAiPreference(demo: boolean) {
+  const [value, setValue] = useState<{ demo: boolean; enabled: boolean }>();
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    let live = true;
+    let changed = false;
+    let unlisten: (() => void) | undefined;
+    function update(enabled: boolean) {
+      if (live) setValue({ demo, enabled });
+    }
+    async function load() {
+      if (native && !demo) {
+        try {
+          const { listen } = await import("@tauri-apps/api/event");
+          const stop = await listen<boolean>(aiEnabledEvent, ({ payload }) => {
+            changed = true;
+            update(payload);
+          });
+          if (live) unlisten = stop;
+          else stop();
+        } catch {
+          // The preference remains readable if the native event listener fails.
+        }
+      }
+      if (!live) return;
+      const preferences = await call<Preferences>("get_preferences");
+      if (!changed) update(preferences.aiEnabled ?? true);
+    }
+    void load().catch(() => {});
+    return () => {
+      live = false;
+      unlisten?.();
+    };
+  }, [demo]);
+
+  async function change(enabled: boolean) {
+    setSaving(true);
+    try {
+      await call("set_ai_enabled", { enabled });
+      setValue({ demo, enabled });
+    } finally {
+      setSaving(false);
+    }
   }
 
-  return { enabled: false, ready: true, saving: false, change };
+  const ready = value?.demo === demo;
+  return { enabled: ready && value.enabled, ready, saving, change };
 }

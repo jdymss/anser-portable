@@ -405,13 +405,53 @@ impl Input {
 
 #[tauri::command]
 pub async fn run_mail_ai(
-    _state: tauri::State<'_, AppState>,
-    _service: tauri::State<'_, Service>,
-    _request_id: String,
-    _revision: String,
-    _input: Input,
+    state: tauri::State<'_, AppState>,
+    service: tauri::State<'_, Service>,
+    request_id: String,
+    revision: String,
+    input: Input,
 ) -> Result<Output> {
-    Err("当前定制版已取消 AI 功能".into())
+    let request = service.start(&state.store, &request_id, "AI 请求已取消")?;
+    let prompt = input.prompt()?;
+    let work = async {
+        let (config, key) = {
+            let _guard = service.config_gate.lock().map_err(err)?;
+            request.check_active()?;
+            let config = state
+                .store
+                .translation_config()?
+                .filter(|c| c.revision == revision)
+                .ok_or("模型配置已变化，请重试")?;
+            let key = if config.has_api_key {
+                key_entry()?.get_password()?
+            } else {
+                String::new()
+            };
+            (config, key)
+        };
+        let endpoint = config.endpoint()?;
+        let body = super::structured_request_body(
+            &config.model,
+            &endpoint,
+            &prompt,
+            &serde_json::to_string(&input).map_err(err)?,
+        );
+        request.check_active()?;
+        let result = read_completion(post_completion(&endpoint, &key, &body).await?).await?;
+        let _guard = service.config_gate.lock().map_err(err)?;
+        request.check_active()?;
+        if state
+            .store
+            .translation_config()?
+            .as_ref()
+            .map(|cfg| cfg.revision.as_str())
+            != Some(revision.as_str())
+        {
+            return Err("模型配置已变化，请重试".into());
+        }
+        input.parse(&result)
+    };
+    request.run(TASK_TIMEOUT, "AI 请求超时，请重试", work).await
 }
 
 #[cfg(test)]

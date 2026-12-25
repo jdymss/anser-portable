@@ -85,11 +85,9 @@ jobs:
             - **绿色便携版**：`Anser-Portable-${{ steps.meta.outputs.version }}-win-x64.zip`（解压后直接运行 `anser.exe`，数据自动保存在 `./data/`）
             - **标准安装版**：`*-setup.exe`
 
-            定制特性：
-            - 已取消全部 AI 功能
-            - 默认开启邮件自动本地存档（`.eml`）
-            - 支持绿色便携模式（`portable.flag` + `./data/` 目录）
-            - 支持应用内探测与固定信任证书（SHA-256 Pinning）、忽略 SSL/证书错误白名单与自定义根证书 CA
+            基于原作者 **[ansermail/anser](https://github.com/ansermail/anser)**（完整保留原项目全部功能，含 AI/翻译、默认本地 `.eml` 自动存档等）：
+            - 新增 **Windows 绿色便携模式**（`portable.flag` + `./data/` 全数据随身保存）
+            - 新增 **应用内探测与固定信任证书（SHA-256 Pinning）、忽略 SSL/证书错误白名单与自定义根证书 CA**
           draft: false
           prerelease: false
           make_latest: "true"

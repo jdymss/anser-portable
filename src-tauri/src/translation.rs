@@ -269,11 +269,18 @@ impl Store {
 
 #[tauri::command]
 pub async fn set_ai_enabled(
-    _app: tauri::AppHandle,
-    _state: tauri::State<'_, AppState>,
-    _enabled: bool,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    enabled: bool,
 ) -> Result<()> {
-    Err("当前定制版已取消 AI 功能".into())
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<Service>().set_enabled(&store, enabled, || {
+            let _ = app.emit("anser-ai-enabled-changed", enabled);
+        })
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -991,13 +998,13 @@ pub async fn get_translation_models(
 
 #[tauri::command]
 pub async fn translate_mail_parts(
-    _state: tauri::State<'_, AppState>,
-    _service: tauri::State<'_, Service>,
-    _request_id: String,
-    _revision: String,
-    _parts: Vec<Part>,
+    state: tauri::State<'_, AppState>,
+    service: tauri::State<'_, Service>,
+    request_id: String,
+    revision: String,
+    parts: Vec<Part>,
 ) -> Result<Vec<Part>> {
-    Err("当前定制版已取消 AI 功能".into())
+    translate_parts(&state.store, &service, &request_id, &revision, parts, true).await
 }
 
 fn connection_test_parts() -> Vec<Part> {
