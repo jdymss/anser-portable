@@ -10,8 +10,14 @@ if (process.env.GITHUB_EVENT_NAME !== "pull_request") {
     "MAIL_GOOGLE_CLIENT_SECRET",
     "MAIL_MICROSOFT_CLIENT_ID",
   ])
-    if (!env[key])
-      throw new Error(`Missing desktop OAuth configuration: ${key}`);
+    if (!env[key]) {
+      if (process.env.REQUIRE_OAUTH === "1") {
+        throw new Error(`Missing desktop OAuth configuration: ${key}`);
+      }
+      console.warn(
+        `[提示] 未配置桌面 OAuth 环境变量 ${key}，将继续以 IMAP/POP3/SMTP/Exchange 通用模式构建。`,
+      );
+    }
 }
 // This is a validation installer, not a published update. Release builds use
 // the shared signing key and release workflow instead.
