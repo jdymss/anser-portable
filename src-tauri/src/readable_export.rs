@@ -1,0 +1,228 @@
+//! 可读文件名邮件镜像导出（`data/emails/<账号>/<文件夹>/<日期>_<主题>_<短哈希>.eml`）。
+//!
+//! 说明：
+//! - `data/archive/<sha256>.eml` 为雁信底层内容寻址存档，用于去重、校验与 SQLite 索引，严禁修改或重命名。
+//! - 本模块在不破坏底层存档的前提下，自动在同级 `emails/` 目录生成按「日期 + 中文主题 + 8 位短哈希」命名的
+//!   标准 `.eml` 副本，方便在 Windows 资源管理器中直接按文字识别、翻阅和备份。
+use crate::{archive, archive_location, models::*, store::Store};
+use std::{
+    collections::HashMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+const MAX_SEGMENT_CHARS: usize = 60;
+
+fn sanitize_segment(raw: &str, fallback: &str) -> String {
+    let mut cleaned = String::new();
+    for ch in raw.trim().chars() {
+        let forbidden = matches!(
+            ch,
+            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+        ) || ch.is_control();
+        if forbidden {
+            cleaned.push('_');
+        } else {
+            cleaned.push(ch);
+        }
+    }
+    let collapsed: String = cleaned
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim_matches(|c: char| c == '.' || c == ' ' || c == '_')
+        .chars()
+        .take(MAX_SEGMENT_CHARS)
+        .collect();
+    let result = collapsed
+        .trim_matches(|c: char| c == '.' || c == ' ' || c == '_')
+        .to_string();
+    if result.is_empty() {
+        return fallback.to_string();
+    }
+    // 规避 Windows 保留设备名
+    let upper = result.to_ascii_uppercase();
+    let stem = upper.split('.').next().unwrap_or(&upper);
+    if matches!(
+        stem,
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    ) {
+        format!("_{result}")
+    } else {
+        result
+    }
+}
+
+fn date_prefix(date: &str) -> String {
+    let trimmed = date.trim();
+    if trimmed.len() >= 10 {
+        let prefix = &trimmed[..10];
+        if prefix.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            _ => b.is_ascii_digit(),
+        }) {
+            return prefix.to_string();
+        }
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(trimmed) {
+        return dt.format("%Y-%m-%d").to_string();
+    }
+    if let Ok(dt) = chrono::DateTime::parse_from_rfc2822(trimmed) {
+        return dt.format("%Y-%m-%d").to_string();
+    }
+    "未知日期".to_string()
+}
+
+pub fn emails_root(store_root: &Path) -> PathBuf {
+    let physical = archive_location::physical_root(store_root)
+        .unwrap_or_else(|_| store_root.to_path_buf());
+    physical.join("emails")
+}
+
+pub fn target_path(
+    store_root: &Path,
+    account_email: &str,
+    folder: &str,
+    date: &str,
+    subject: &str,
+    hash: &str,
+) -> PathBuf {
+    let safe_account = sanitize_segment(account_email, "默认账号");
+    let safe_folder = sanitize_segment(folder, "收件箱");
+    let safe_date = date_prefix(date);
+    let safe_subject = sanitize_segment(subject, "无主题");
+    let short_hash: String = hash.chars().take(8).collect();
+    let filename = if short_hash.is_empty() {
+        format!("{safe_date}_{safe_subject}.eml")
+    } else {
+        format!("{safe_date}_{safe_subject}_{short_hash}.eml")
+    };
+    emails_root(store_root)
+        .join(safe_account)
+        .join(safe_folder)
+        .join(filename)
+}
+
+/// 将单封邮件以可读中文文件名原子写入 `<数据目录>/emails/`。
+/// 失败时返回错误但不应阻断主收件流程。
+pub fn mirror_email(
+    store_root: &Path,
+    account_email: &str,
+    folder: &str,
+    date: &str,
+    subject: &str,
+    hash: &str,
+    raw: &[u8],
+) -> Result<PathBuf> {
+    let dest = target_path(store_root, account_email, folder, date, subject, hash);
+    if dest.exists() {
+        return Ok(dest);
+    }
+    archive::atomic_write(&dest, raw)?;
+    Ok(dest)
+}
+
+/// 启动时后台补全：将已存在于 `archive/<hash>.eml` 中的历史邮件自动生成可读副本到 `emails/`。
+pub fn sync_existing_archives(store: &Store) -> Result<usize> {
+    let accounts: HashMap<String, String> = store
+        .accounts()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|a| (a.id, a.email))
+        .collect();
+    let rows: Vec<(String, String, String, String)> = {
+        let db = store.db()?;
+        let mut stmt = db
+            .prepare("SELECT account_id, folder, hash, data FROM messages")
+            .map_err(err)?;
+        let iter = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            })
+            .map_err(err)?;
+        let mut list = Vec::new();
+        for item in iter.flatten() {
+            list.push(item);
+        }
+        list
+    };
+    let physical = archive_location::physical_root(&store.root)
+        .unwrap_or_else(|_| store.root.clone());
+    let mut created = 0usize;
+    for (account_id, folder, hash, data) in rows {
+        let Ok(mail) = serde_json::from_str::<Mail>(&data) else {
+            continue;
+        };
+        if !mail.saved_locally || hash.len() < 8 {
+            continue;
+        }
+        let account_email = accounts
+            .get(&account_id)
+            .map(String::as_str)
+            .unwrap_or(&account_id);
+        let dest = target_path(
+            &store.root,
+            account_email,
+            &folder,
+            &mail.date,
+            &mail.subject,
+            &hash,
+        );
+        if dest.exists() {
+            continue;
+        }
+        let src = physical.join("archive").join(format!("{hash}.eml"));
+        if !src.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(&src) else {
+            continue;
+        };
+        if archive::atomic_write(&dest, &bytes).is_ok() {
+            created += 1;
+        }
+    }
+    Ok(created)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitizes_windows_illegal_characters_and_preserves_chinese() {
+        assert_eq!(
+            sanitize_segment("  工作周报: 2026/12/25?*\"<>|  ", "无主题"),
+            "工作周报_ 2026_12_25"
+        );
+        assert_eq!(sanitize_segment("   ", "无主题"), "无主题");
+        assert_eq!(sanitize_segment("CON", "无主题"), "_CON");
+        assert_eq!(date_prefix("2026-12-25T19:50:00+08:00"), "2026-12-25");
+    }
+}

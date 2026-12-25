@@ -924,7 +924,18 @@ impl Store {
         }
         let save = a.save_locally;
         let hash = if save {
-            archive::store_raw(&self.root, raw)?
+            let stored = archive::store_raw(&self.root, raw)?;
+            // 同步生成按「日期 + 中文主题 + 短哈希」命名的可读 .eml 副本到 data/emails/
+            let _ = crate::readable_export::mirror_email(
+                &self.root,
+                &a.email,
+                folder,
+                &mail.date,
+                &mail.subject,
+                &stored,
+                raw,
+            );
+            stored
         } else {
             archive::digest(raw)
         }; // durable, complete MIME before DB success or rule execution

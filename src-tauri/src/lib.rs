@@ -43,6 +43,7 @@ mod portable;
 mod productivity;
 mod proxy;
 mod read_cache;
+mod readable_export;
 mod realtime;
 mod remote;
 mod retention;
@@ -2690,6 +2691,11 @@ pub fn run() {
             };
             let store = Store::new(data_root).map_err(std::io::Error::other)?;
             tls_trust::initialize(&store.root);
+            // 启动时后台将已有的 archive/<hash>.eml 自动补全为 data/emails/ 可读中文文件名副本
+            let export_store = store.clone();
+            std::thread::spawn(move || {
+                let _ = readable_export::sync_existing_archives(&export_store);
+            });
             diagnostics::append(
                 &store.root,
                 "INFO",
