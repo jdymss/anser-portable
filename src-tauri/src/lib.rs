@@ -3145,6 +3145,8 @@ pub fn run() {
             work_items::delete_work_item,
             open_mail_ai_settings,
             portable::get_portable_status,
+            readable_export::sync_readable_emails_now,
+            readable_export::open_readable_emails_dir,
             tls_trust::get_tls_trust_store,
             tls_trust::probe_server_certificate,
             tls_trust::trust_server_certificate,

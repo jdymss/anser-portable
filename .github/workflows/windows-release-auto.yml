@@ -60,9 +60,11 @@ jobs:
         run: |
           $pkg = Get-Content package.json -Raw | ConvertFrom-Json
           $ver = $pkg.version
+          $runNum = $env:GITHUB_RUN_NUMBER
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=v$ver-portable" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$ver-b$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "run_num=$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "sha=$shortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Upload workflow artifacts
@@ -79,7 +81,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: 雁信（Anser）定制版 v${{ steps.meta.outputs.version }}（Windows 绿色便携版 + 安装版）
+          name: 雁信（Anser）定制版 v${{ steps.meta.outputs.version }}-b${{ steps.meta.outputs.run_num }}（${{ steps.meta.outputs.sha }}）
           body: |
             自动编译同步产物（提交 `${{ steps.meta.outputs.sha }}`）：
             - **绿色便携版**：`Anser-Portable-${{ steps.meta.outputs.version }}-win-x64.zip`（解压后直接运行 `anser.exe`，数据自动保存在 `./data/`）

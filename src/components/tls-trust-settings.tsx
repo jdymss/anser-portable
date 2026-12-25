@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ShieldCheck, Trash2, Upload, Search } from "lucide-react";
+import { ShieldCheck, Trash2, Upload, Search, FolderOpen, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -304,6 +304,38 @@ export function TlsTrustSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || !native}
+            onClick={() => {
+              void call<string>("open_readable_emails_dir")
+                .then((dir) => toast.success(`已打开中文可读邮件目录：${dir}`))
+                .catch((e) => toast.error(String(e)));
+            }}
+          >
+            <FolderOpen className="mr-1 size-4" />
+            打开中文邮件目录（data/emails）
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || !native}
+            onClick={() => {
+              setBusy(true);
+              void call<number>("sync_readable_emails_now")
+                .then((count) =>
+                  toast.success(`已补全 ${count} 封中文可读邮件副本（不影响底层数据）`),
+                )
+                .catch((e) => toast.error(`补全失败：${String(e)}`))
+                .finally(() => setBusy(false));
+            }}
+          >
+            <RefreshCw className="mr-1 size-4" />
+            立即补全可读邮件
+          </Button>
+        </div>
         {/* 1. 探测并信任远端服务器证书 */}
         <section className="space-y-3 rounded-lg border p-3">
           <div className="text-sm font-medium">探测并信任服务器证书</div>

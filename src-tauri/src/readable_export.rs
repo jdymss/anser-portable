@@ -275,6 +275,19 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
     Ok(created)
 }
 
+#[tauri::command]
+pub fn sync_readable_emails_now(state: tauri::State<crate::AppState>) -> Result<usize> {
+    sync_existing_archives(&state.store)
+}
+
+#[tauri::command]
+pub fn open_readable_emails_dir(state: tauri::State<crate::AppState>) -> Result<String> {
+    let dir = emails_root(&state.store.root);
+    fs::create_dir_all(&dir).map_err(err)?;
+    open::that(&dir).map_err(|e| format!("打开文件夹失败：{e}"))?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
