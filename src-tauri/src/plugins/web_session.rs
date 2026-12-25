@@ -543,7 +543,7 @@ async fn capture(
 }
 
 fn shell_script(account: &Account, title: &str, language: &str) -> Result<String> {
-    let brand = if language == "en" { "Anser" } else { "雁信" };
+    let brand = "Anser";
     let display_name = account.name.trim();
     let display_name = if display_name.is_empty() {
         &account.email

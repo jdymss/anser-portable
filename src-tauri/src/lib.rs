@@ -2127,6 +2127,23 @@ fn show_main_window_from_tray(app: &tauri::AppHandle) {
     show_main_window(app);
 }
 
+fn ensure_usable_main_window_size(window: &tauri::WebviewWindow) {
+    if window.is_maximized().unwrap_or(false) || window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    if let Ok(size) = window.inner_size() {
+        let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+        let logical_w = size.width as f64 / scale;
+        let logical_h = size.height as f64 / scale;
+        if logical_w < 680.0 || logical_h < 500.0 {
+            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+                1380.0, 900.0,
+            )));
+            let _ = window.center();
+        }
+    }
+}
+
 fn show_main_window_now(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
     {
@@ -2135,6 +2152,7 @@ fn show_main_window_now(app: &tauri::AppHandle) {
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
+        ensure_usable_main_window_size(&window);
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -2361,7 +2379,7 @@ async fn open_external_mail_window(
             label.clone(),
             tauri::WebviewUrl::App("index.html".into()),
         )
-        .title("雁信")
+        .title("Anser")
         .inner_size(1100.0, 820.0)
         .min_inner_size(700.0, 560.0);
         #[cfg(target_os = "macos")]
@@ -2665,7 +2683,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri_plugin_autostart::Builder::new()
-                .app_name("雁信")
+                .app_name("Anser")
                 .args(["--autostart"])
                 .build(),
         )
@@ -3020,8 +3038,20 @@ pub fn run() {
                 }
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    use tauri_plugin_window_state::AppHandleExt;
-                    let _ = window.app_handle().save_window_state(window_state_flags());
+                    let collapsed = window.is_minimized().unwrap_or(false)
+                        || window
+                            .inner_size()
+                            .ok()
+                            .map(|s| {
+                                let scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                                (s.width as f64 / scale) < 680.0
+                                    || (s.height as f64 / scale) < 500.0
+                            })
+                            .unwrap_or(false);
+                    if !collapsed {
+                        use tauri_plugin_window_state::AppHandleExt;
+                        let _ = window.app_handle().save_window_state(window_state_flags());
+                    }
                     let _ = window.hide();
                 }
             } else if window.label().starts_with("external-mail-")

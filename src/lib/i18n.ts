@@ -79,7 +79,7 @@ export function setInterfaceLanguage(next: InterfaceLanguage) {
   revision++;
   if (typeof document !== "undefined") {
     document.documentElement.lang = dateLocale();
-    document.title = next === "en" ? "Anser" : "雁信";
+    document.title = "Anser";
   }
   try {
     if (!preview) localStorage.setItem(cacheKey, next);
