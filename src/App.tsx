@@ -510,7 +510,16 @@ export default function App({
   const [mailTabsEnabled, setMailTabsEnabled] = useState(false);
   const [savingMailTabsPreference, setSavingMailTabsPreference] =
     useState(false);
-  const singleView = singlePane
+  const [hideReadingPane, setHideReadingPane] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem("anser-hide-reading-pane");
+      return saved === null ? true : saved === "true";
+    } catch {
+      return true;
+    }
+  });
+  const useSingleView = singlePane || hideReadingPane;
+  const singleView = useSingleView
     ? (compactPage ?? (selected ? "reader" : "list"))
     : undefined;
   const activeMailTab = mailTabsEnabled && !!selected;
@@ -704,9 +713,9 @@ export default function App({
     if (data.remoteFolders) setServerFolders(data.remoteFolders);
   }, [data.remoteFolders]);
   useEffect(() => {
-    if (!singlePane) setCompactPage(null);
+    if (!useSingleView) setCompactPage(null);
     else setReaderExpanded(false);
-  }, [singlePane]);
+  }, [useSingleView]);
   useEffect(() => {
     if (!selected || page !== "mail") setReaderExpanded(false);
   }, [selected, page]);
@@ -1349,7 +1358,7 @@ export default function App({
     setNotificationToken(null);
     notificationReading.current = "";
     setPage("mail");
-    setCompactPage(singlePane ? "list" : null);
+    setCompactPage(useSingleView ? "list" : null);
     setSearch("");
     if (!mailTabsEnabled) {
       setNotificationSelected(null);
@@ -4455,7 +4464,46 @@ export default function App({
                         </span>
                       </span>
                     </div>
-                    {singlePane && (
+                    {!singlePane && (
+                      <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        title={
+                          hideReadingPane
+                            ? "显示右侧阅读栏（三栏视图）"
+                            : "隐藏右侧阅读栏（全宽展开邮件列表）"
+                        }
+                        aria-label={
+                          hideReadingPane
+                            ? "显示右侧阅读栏（三栏视图）"
+                            : "隐藏右侧阅读栏（全宽展开邮件列表）"
+                        }
+                        onClick={() => {
+                          setHideReadingPane((prev) => {
+                            const next = !prev;
+                            try {
+                              window.localStorage.setItem(
+                                "anser-hide-reading-pane",
+                                String(next),
+                              );
+                            } catch {
+                              // 忽略隐私模式存储限制
+                            }
+                            if (next) {
+                              setCompactPage("list");
+                            }
+                            return next;
+                          });
+                        }}
+                      >
+                        {hideReadingPane ? (
+                          <Minimize2 size={15} />
+                        ) : (
+                          <Maximize2 size={15} />
+                        )}
+                      </Button>
+                    )}
+                    {useSingleView && (
                       <Button
                         variant="ghost"
                         size="icon-sm"
