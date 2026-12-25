@@ -666,9 +666,64 @@ export function AccountDialog({
                   </div>
                 </div>
                 {error && (
-                  <p role="alert" className="form-error">
-                    {error}
-                  </p>
+                  <div className="space-y-2">
+                    <p role="alert" className="form-error">
+                      {error}
+                    </p>
+                    {/证书|憑證|certificate|untrusted|self[- ]?signed|expired|mismatch|-2146762487|-2146762481|-2146762495|ssl|tls/i.test(
+                      error,
+                    ) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                        disabled={busy || !native || isDemo()}
+                        onClick={() => {
+                          const match = error.match(
+                            /[（(]([^:（）()\s]+):(\d+)[）)]/,
+                          );
+                          const isSmtp = /smtp|发件|發件/i.test(error);
+                          const targetHost = (
+                            match?.[1] ||
+                            (isSmtp ? account.smtpHost : account.incomingHost)
+                          ).trim();
+                          const targetPort = Number.parseInt(
+                            match?.[2] ||
+                              String(
+                                isSmtp
+                                  ? account.smtpPort
+                                  : account.incomingPort,
+                              ),
+                            10,
+                          );
+                          if (!targetHost || !Number.isFinite(targetPort)) {
+                            toast.error("未能识别需要信任的服务器地址或端口");
+                            return;
+                          }
+                          void call("add_ssl_whitelist_host", {
+                            host: targetHost,
+                            port: targetPort,
+                            ignoreInvalidCert: true,
+                            ignoreHostnameMismatch: true,
+                            note: "添加账号时一键加入白名单",
+                          })
+                            .then(() => {
+                              setError("");
+                              toast.success(
+                                `已将 ${targetHost}:${targetPort} 加入 SSL 白名单，请重新点击「验证并连接邮箱」`,
+                              );
+                            })
+                            .catch((err) => {
+                              toast.error(`加入白名单失败：${String(err)}`);
+                            });
+                        }}
+                      >
+                        <ShieldCheck size={15} />
+                        一键信任此服务器并加入 SSL 白名单
+                      </Button>
+                    )}
+                  </div>
                 )}
               </div>
             </ScrollArea>

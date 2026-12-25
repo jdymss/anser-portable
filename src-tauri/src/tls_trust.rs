@@ -323,6 +323,10 @@ pub fn is_certificate_error_message(message: &str) -> bool {
         "sec_e_untrusted_root",
         "sec_e_cert_expired",
         "sec_e_wrong_principal",
+        "-2146762487",
+        "-2146762481",
+        "-2146762495",
+        "憑證",
         "证书",
     ]
     .iter()
