@@ -231,12 +231,166 @@ pub fn leaves<'a>(part: &'a ParsedMail<'a>, out: &mut Vec<&'a ParsedMail<'a>>) {
         }
     }
 }
+/// 宽松解码 RFC 2047 编码词（兼容 Foxconn Super Notes 等发件系统生成的非标准头部）：
+/// - 允许相邻编码词之间没有空格（如 `=?utf-8?B??==?utf-8?B?...?=`）
+/// - 允许空负载（`=?utf-8?B??=`）与 Base64 内部空白（`=?utf-8?B? ?=`）
+/// - 合并连续同字符集的字节流后统一按 `encoding_rs` 解码（避免中文 UTF-8 被拆分出现乱码）
+pub fn decode_rfc2047_lenient(input: &str) -> String {
+    if !input.contains("=?") {
+        return input.to_string();
+    }
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    let mut out = String::with_capacity(input.len());
+    let mut pending_charset: Option<String> = None;
+    let mut pending_bytes: Vec<u8> = Vec::new();
+
+    let flush = |charset: &mut Option<String>, buf: &mut Vec<u8>, out: &mut String| {
+        if let Some(cs) = charset.take() {
+            if !buf.is_empty() {
+                let enc = encoding_rs::Encoding::for_label(cs.as_bytes())
+                    .unwrap_or(encoding_rs::UTF_8);
+                let (decoded, _, _) = enc.decode(buf);
+                out.push_str(&decoded);
+                buf.clear();
+            }
+        }
+    };
+
+    let b64_engine = base64::engine::general_purpose::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::general_purpose::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+    );
+
+    let decode_q = |payload: &str| -> Vec<u8> {
+        let mut res = Vec::with_capacity(payload.len());
+        let pb = payload.as_bytes();
+        let mut k = 0;
+        while k < pb.len() {
+            if pb[k] == b'_' {
+                res.push(b' ');
+                k += 1;
+            } else if pb[k] == b'=' && k + 2 < pb.len() {
+                let h1 = pb[k + 1];
+                let h2 = pb[k + 2];
+                let hex = |c: u8| -> Option<u8> {
+                    match c {
+                        b'0'..=b'9' => Some(c - b'0'),
+                        b'a'..=b'f' => Some(c - b'a' + 10),
+                        b'A'..=b'F' => Some(c - b'A' + 10),
+                        _ => None,
+                    }
+                };
+                if let (Some(a), Some(b)) = (hex(h1), hex(h2)) {
+                    res.push((a << 4) | b);
+                    k += 3;
+                    continue;
+                }
+                res.push(pb[k]);
+                k += 1;
+            } else {
+                res.push(pb[k]);
+                k += 1;
+            }
+        }
+        res
+    };
+
+    while i < len {
+        if bytes[i] == b'=' && i + 1 < len && bytes[i + 1] == b'?' {
+            let start = i + 2;
+            if let Some(q1_rel) = input[start..].find('?') {
+                let q1 = start + q1_rel;
+                let charset = &input[start..q1];
+                let enc_start = q1 + 1;
+                if enc_start < len {
+                    if let Some(q2_rel) = input[enc_start..].find('?') {
+                        let q2 = enc_start + q2_rel;
+                        let enc = &input[enc_start..q2];
+                        let payload_start = q2 + 1;
+                        if (enc.eq_ignore_ascii_case("b") || enc.eq_ignore_ascii_case("q"))
+                            && !charset.is_empty()
+                            && payload_start <= len
+                        {
+                            if let Some(end_rel) = input[payload_start..].find("?=") {
+                                let payload_end = payload_start + end_rel;
+                                let payload = &input[payload_start..payload_end];
+                                let decoded_opt = if enc.eq_ignore_ascii_case("b") {
+                                    let compact: Vec<u8> = payload
+                                        .bytes()
+                                        .filter(|b| !b.is_ascii_whitespace())
+                                        .collect();
+                                    if compact.is_empty() {
+                                        Some(Vec::new())
+                                    } else {
+                                        b64_engine.decode(&compact).ok()
+                                    }
+                                } else {
+                                    Some(decode_q(payload))
+                                };
+                                if let Some(chunk) = decoded_opt {
+                                    let cs_lower = charset.trim().to_ascii_lowercase();
+                                    if !chunk.is_empty() {
+                                        if pending_charset.as_deref() != Some(cs_lower.as_str()) {
+                                            flush(&mut pending_charset, &mut pending_bytes, &mut out);
+                                            pending_charset = Some(cs_lower);
+                                        }
+                                        pending_bytes.extend_from_slice(&chunk);
+                                    }
+                                    i = payload_end + 2;
+                                    continue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // 如果两个编码词之间仅隔着空白，保留合并能力（跳过空白）
+        if pending_charset.is_some() && bytes[i].is_ascii_whitespace() {
+            let mut j = i;
+            while j < len && bytes[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            if j + 1 < len && bytes[j] == b'=' && bytes[j + 1] == b'?' {
+                i = j;
+                continue;
+            }
+        }
+        flush(&mut pending_charset, &mut pending_bytes, &mut out);
+        if let Some(ch) = input[i..].chars().next() {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            break;
+        }
+    }
+    flush(&mut pending_charset, &mut pending_bytes, &mut out);
+    out
+}
+
+pub(crate) fn looks_like_html(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    lower.starts_with("<div")
+        || lower.starts_with("<html")
+        || lower.starts_with("<table")
+        || lower.starts_with("<body")
+        || lower.starts_with("<p ")
+        || lower.starts_with("<p>")
+        || lower.starts_with("<font")
+        || lower.starts_with("<img")
+        || lower.starts_with("<!doctype")
+}
+
 fn filename(p: &ParsedMail) -> Option<String> {
     p.get_content_disposition()
         .params
         .get("filename")
         .cloned()
         .or_else(|| p.ctype.params.get("name").cloned())
+        .map(|s| decode_rfc2047_lenient(&s))
 }
 fn is_pgp_wrapper_part(p: &ParsedMail) -> bool {
     p.ctype
@@ -308,7 +462,7 @@ fn header(parsed: &ParsedMail, parts: &[&ParsedMail], name: &str) -> Option<Stri
     let h = parsed.headers.get_first_header(name)?;
     let raw = h.get_value_raw();
     if std::str::from_utf8(raw).is_ok() {
-        return Some(h.get_value());
+        return Some(decode_rfc2047_lenient(&h.get_value()));
     }
     for part in std::iter::once(parsed).chain(parts.iter().copied()) {
         if is_attachment(part) {
@@ -327,7 +481,7 @@ fn header(parsed: &ParsedMail, parts: &[&ParsedMail], name: &str) -> Option<Stri
             }
         }
     }
-    Some(h.get_value())
+    Some(decode_rfc2047_lenient(&h.get_value()))
 }
 pub fn addresses(value: &str) -> Result<Vec<Address>> {
     let parsed = mailparse::addrparse(value).map_err(err)?;
@@ -416,7 +570,7 @@ pub fn message_ids(value: &str) -> Vec<String> {
     out
 }
 
-fn html_text(html: &str) -> String {
+pub(crate) fn html_text(html: &str) -> String {
     let doc = scraper::Html::parse_document(html);
     doc.root_element()
         .descendants()
@@ -509,6 +663,9 @@ pub fn parse(
     if text.trim().is_empty() {
         // Parse HTML entities and ignore stylesheet/script text in search/replies.
         text = html_text(&html);
+    } else if looks_like_html(&text) {
+        // 兼容部分企业系统（如 Super Notes）将 HTML 直接放入 text/plain 正文导致列表显示源码标签
+        text = html_text(&text);
     }
     let now = chrono::Utc::now().to_rfc3339();
     let date = message_date(&parsed).unwrap_or_default();

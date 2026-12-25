@@ -111,7 +111,8 @@ pub fn target_path(
     let safe_account = sanitize_segment(account_email, "默认账号");
     let safe_folder = sanitize_segment(folder, "收件箱");
     let safe_date = date_prefix(date);
-    let safe_subject = sanitize_segment(subject, "无主题");
+    let decoded_subject = archive::decode_rfc2047_lenient(subject);
+    let safe_subject = sanitize_segment(&decoded_subject, "无主题");
     let short_hash: String = hash.chars().take(8).collect();
     let filename = if short_hash.is_empty() {
         format!("{safe_date}_{safe_subject}.eml")
@@ -143,7 +144,9 @@ pub fn mirror_email(
     Ok(dest)
 }
 
-/// 启动时后台补全：将已存在于 `archive/<hash>.eml` 中的历史邮件自动生成可读副本到 `emails/`。
+/// 启动时后台补全与乱码修复：
+/// 1. 自动修复 SQLite 中历史邮件因非标准 RFC 2047 编码（如 `=?utf-8?B??==?utf-8?B?...`）导致的乱码主题、发件人、附件名与 HTML 标签摘要；
+/// 2. 将已存在于 `archive/<hash>.eml` 中的历史邮件自动生成可读中文文件名副本到 `data/emails/`。
 pub fn sync_existing_archives(store: &Store) -> Result<usize> {
     let accounts: HashMap<String, String> = store
         .accounts()
@@ -151,10 +154,15 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
         .into_iter()
         .map(|a| (a.id, a.email))
         .collect();
-    let rows: Vec<(String, String, String, String)> = {
+    let rows: Vec<(String, String, String, String, String)> = {
         let db = store.db()?;
         let mut stmt = db
-            .prepare("SELECT account_id, folder, hash, data FROM messages")
+            .prepare(
+                "SELECT m.id, m.account_id, COALESCE(s.folder, '收件箱'), m.hash, m.data \
+                 FROM messages m \
+                 LEFT JOIN (SELECT mail_id, MIN(folder) AS folder FROM sources GROUP BY mail_id) s \
+                 ON s.mail_id = m.id",
+            )
             .map_err(err)?;
         let iter = stmt
             .query_map([], |r| {
@@ -163,6 +171,7 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
                     r.get::<_, String>(1)?,
                     r.get::<_, String>(2)?,
                     r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
                 ))
             })
             .map_err(err)?;
@@ -175,10 +184,67 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
     let physical = archive_location::physical_root(&store.root)
         .unwrap_or_else(|_| store.root.clone());
     let mut created = 0usize;
-    for (account_id, folder, hash, data) in rows {
-        let Ok(mail) = serde_json::from_str::<Mail>(&data) else {
+    let mut updates: Vec<(String, String)> = Vec::new();
+    for (id, account_id, folder, hash, data) in rows {
+        let Ok(mut mail) = serde_json::from_str::<Mail>(&data) else {
             continue;
         };
+        let mut changed = false;
+        if mail.subject.contains("=?") {
+            let decoded = archive::decode_rfc2047_lenient(&mail.subject);
+            if decoded != mail.subject {
+                mail.subject = decoded;
+                changed = true;
+            }
+        }
+        if mail.sender.contains("=?") {
+            let decoded = archive::decode_rfc2047_lenient(&mail.sender);
+            if decoded != mail.sender {
+                mail.sender = decoded;
+                changed = true;
+            }
+        }
+        if mail.recipients.contains("=?") {
+            let decoded = archive::decode_rfc2047_lenient(&mail.recipients);
+            if decoded != mail.recipients {
+                mail.recipients = decoded;
+                changed = true;
+            }
+        }
+        if mail.cc.contains("=?") {
+            let decoded = archive::decode_rfc2047_lenient(&mail.cc);
+            if decoded != mail.cc {
+                mail.cc = decoded;
+                changed = true;
+            }
+        }
+        for att in &mut mail.attachments {
+            if att.name.contains("=?") {
+                let decoded = archive::decode_rfc2047_lenient(&att.name);
+                if decoded != att.name {
+                    att.name = decoded;
+                    changed = true;
+                }
+            }
+        }
+        if archive::looks_like_html(&mail.preview) {
+            let clean = archive::html_text(&mail.body)
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(140)
+                .collect::<String>();
+            if !clean.is_empty() && clean != mail.preview {
+                mail.preview = clean;
+                changed = true;
+            }
+        }
+        if changed {
+            if let Ok(updated_json) = serde_json::to_string(&mail) {
+                updates.push((id.clone(), updated_json));
+            }
+        }
         if !mail.saved_locally || hash.len() < 8 {
             continue;
         }
@@ -206,6 +272,13 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
         };
         if archive::atomic_write(&dest, &bytes).is_ok() {
             created += 1;
+        }
+    }
+    if !updates.is_empty() {
+        if let Ok(db) = store.db() {
+            for (id, json) in updates {
+                let _ = db.execute("UPDATE messages SET data=?1 WHERE id=?2", rusqlite::params![json, id]);
+            }
         }
     }
     Ok(created)
