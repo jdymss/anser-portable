@@ -109,7 +109,13 @@ pub fn target_path(
     hash: &str,
 ) -> PathBuf {
     let safe_account = sanitize_segment(account_email, "默认账号");
-    let safe_folder = sanitize_segment(folder, "收件箱");
+    let decoded_folder = crate::remote::display_name(folder);
+    let folder_label = if decoded_folder.eq_ignore_ascii_case("INBOX") {
+        "收件箱"
+    } else {
+        decoded_folder.as_str()
+    };
+    let safe_folder = sanitize_segment(folder_label, "收件箱");
     let safe_date = date_prefix(date);
     let decoded_subject = archive::decode_rfc2047_lenient(subject);
     let safe_subject = sanitize_segment(&decoded_subject, "无主题");
@@ -183,6 +189,39 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
     };
     let physical = archive_location::physical_root(&store.root)
         .unwrap_or_else(|_| store.root.clone());
+    // 清理早期版本遗留的 IMAP Modified UTF-7 编码文件夹名（如 &UwVnUJcAbEI- -> 包材需求）
+    if let Ok(email_root_entries) = fs::read_dir(emails_root(&store.root)) {
+        for account_entry in email_root_entries.flatten() {
+            let account_path = account_entry.path();
+            if !account_path.is_dir() {
+                continue;
+            }
+            if let Ok(folder_entries) = fs::read_dir(&account_path) {
+                for folder_entry in folder_entries.flatten() {
+                    let old_path = folder_entry.path();
+                    if !old_path.is_dir() {
+                        continue;
+                    }
+                    let name = folder_entry.file_name().to_string_lossy().into_owned();
+                    let decoded = if name.eq_ignore_ascii_case("INBOX") {
+                        "收件箱".to_string()
+                    } else if name.contains('&') && name.contains('-') {
+                        crate::remote::display_name(&name)
+                    } else {
+                        continue;
+                    };
+                    let new_name = sanitize_segment(&decoded, "收件箱");
+                    if new_name == name {
+                        continue;
+                    }
+                    let new_path = account_path.join(&new_name);
+                    if !new_path.exists() {
+                        let _ = fs::rename(&old_path, &new_path);
+                    }
+                }
+            }
+        }
+    }
     let mut created = 0usize;
     let mut updates: Vec<(String, String)> = Vec::new();
     for (id, account_id, folder, hash, data) in rows {
