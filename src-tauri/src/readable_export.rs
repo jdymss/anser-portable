@@ -218,15 +218,6 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
                 changed = true;
             }
         }
-        for att in &mut mail.attachments {
-            if att.name.contains("=?") {
-                let decoded = archive::decode_rfc2047_lenient(&att.name);
-                if decoded != att.name {
-                    att.name = decoded;
-                    changed = true;
-                }
-            }
-        }
         if archive::looks_like_html(&mail.preview) {
             let clean = archive::html_text(&mail.body)
                 .split_whitespace()
