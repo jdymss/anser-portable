@@ -1,0 +1,32 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/vendor/imap-proto/target/
+src-tauri/vendor/imap-proto/Cargo.lock
+src-tauri/gen/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+
+# Local mail data, backups and credentials
+*.eml
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db
+*.db-*
+*.pem
+*.key
+*.p12
+*.pfx
+/archive/
+/backups/
+
+dist-preview/
+
+# Ephemeral CI signing override
+/anser-signing.config.json

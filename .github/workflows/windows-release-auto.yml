@@ -1,0 +1,98 @@
+name: Build Windows & Sync to Releases
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-release:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@1.91.1
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          shared-key: anser-portable-x86_64-pc-windows-msvc
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build frontend
+        run: pnpm exec tsc -b && pnpm exec vite build
+
+      - name: Build Windows NSIS installer
+        env:
+          MAIL_GOOGLE_CLIENT_ID: ${{ secrets.MAIL_GOOGLE_CLIENT_ID || '' }}
+          MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIL_GOOGLE_CLIENT_SECRET || '' }}
+          MAIL_MICROSOFT_CLIENT_ID: ${{ secrets.MAIL_MICROSOFT_CLIENT_ID || '' }}
+        run: node scripts/windows-build.mjs
+
+      - name: Build Windows portable archive
+        run: node scripts/windows-portable.mjs
+
+      - name: Read app version
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $runNum = $env:GITHUB_RUN_NUMBER
+          $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$ver-b$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "run_num=$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "sha=$shortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Anser-Windows-x64-portable-${{ steps.meta.outputs.version }}
+          path: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/portable/*.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Anser 定制版 v${{ steps.meta.outputs.version }}-b${{ steps.meta.outputs.run_num }}（${{ steps.meta.outputs.sha }}）
+          body: |
+            自动编译同步产物（提交 `${{ steps.meta.outputs.sha }}`）：
+            - **绿色便携版**：`Anser-Portable-${{ steps.meta.outputs.version }}-win-x64.zip`（解压后直接运行 `anser.exe`，数据自动保存在 `./data/`）
+            - **标准安装版**：`*-setup.exe`
+
+            基于原作者 **[ansermail/anser](https://github.com/ansermail/anser)**（完整保留原项目全部功能，含 AI/翻译、默认本地 `.eml` 自动存档等）：
+            - 新增 **Windows 绿色便携模式**（`portable.flag` + `./data/` 全数据随身保存）
+            - 新增 **应用内探测与固定信任证书（SHA-256 Pinning）、忽略 SSL/证书错误白名单与自定义根证书 CA**
+          draft: false
+          prerelease: false
+          make_latest: "true"
+          files: |
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/portable/*.zip
+            src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
