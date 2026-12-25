@@ -1,5 +1,14 @@
 # Anser（雁信）
 
+> **原作声明与致谢**：本仓库为基于开源项目 **[ansermail/anser](https://github.com/ansermail/anser)**（原作者 / 贡献者：`Anser contributors`，版权所有 © 2026，详见 [LICENSE](LICENSE) 与 [NOTICE](NOTICE)）的个人定制二次开发分支。原项目采用 **Anser Personal Use License**（个人自用免费，企业统一部署、商业集成或销售需另行取得原作者书面授权）。
+>
+> **本定制版主要改动**（详见 [docs/PORTABLE_CUSTOM.md](docs/PORTABLE_CUSTOM.md)）：
+> - 取消全部 AI 功能
+> - 默认开启邮件自动本地存档（`.eml`）
+> - 新增 **Windows 绿色便携版（Portable）**（`portable.flag` + `./data/` 全数据随身保存）
+> - 新增**应用内证书信任管理与忽略 SSL/证书错误白名单**（按 `host:port` 精确作用域 + SHA-256 指纹固定）
+> - 下载本定制版：**[Releases 页面](https://github.com/jdymss/anser-portable/releases/latest)**
+
 **邮件，自在有序。**
 
 雁信是一款多账号邮件客户端，支持 macOS 与 Windows 10/11 x64。它将不同邮箱的邮件集中呈现，提供清晰的阅读与回复体验，并支持将完整邮件和附件独立保存在本机。
