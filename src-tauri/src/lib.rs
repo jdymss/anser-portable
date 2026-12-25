@@ -574,10 +574,27 @@ async fn connect_account(
         };
         // Test the new mailbox before acquiring sync/send gates so an active
         // background check on another account never blocks adding a new mailbox.
+        let mut smtp_warning: Option<String> = None;
         if let Err(error) = network::test_with_progress(&account, &secret, &progress) {
-            log_account_connection_failure(&store, "connect_account", "test", &account, &error);
-            let _ = store.log(&format!("账号 {} 连接测试失败：{error}", account.email));
-            return Err(error);
+            if error.starts_with("收件成功，但") {
+                // 即使 SMTP 无法连接，只要收件服务器验证通过，仍允许保存并正常收件与本地存档。
+                log_account_connection_failure(
+                    &store,
+                    "connect_account",
+                    "smtp_warning",
+                    &account,
+                    &error,
+                );
+                let _ = store.log(&format!(
+                    "账号 {} 收件验证通过，SMTP 暂不可用（已允许继续收件与本地存储）：{error}",
+                    account.email
+                ));
+                smtp_warning = Some(error);
+            } else {
+                log_account_connection_failure(&store, "connect_account", "test", &account, &error);
+                let _ = store.log(&format!("账号 {} 连接测试失败：{error}", account.email));
+                return Err(error);
+            }
         }
         progress("saving");
         let _guard = gate.try_lock().map_err(|_| "正在处理邮件，请稍后重试")?;
@@ -595,7 +612,7 @@ async fn connect_account(
             );
             return Err(error);
         }
-        account.error = None;
+        account.error = smtp_warning.clone();
         if let Err(error) = store.save_account(&account) {
             let formatted = format!("保存账号配置失败：{error}");
             log_account_connection_failure(
@@ -608,7 +625,14 @@ async fn connect_account(
             return Err(formatted);
         }
         realtime.restart();
-        store.log(&format!("账号 {} 已通过收发连接测试", account.email))
+        if let Some(warning) = smtp_warning {
+            store.log(&format!(
+                "账号 {} 已连接（仅收件可用，SMTP 警告：{warning}）",
+                account.email
+            ))
+        } else {
+            store.log(&format!("账号 {} 已通过收发连接测试", account.email))
+        }
     })
     .await
     .map_err(|e| format!("账号连接后台任务异常：{e}"))?
@@ -702,10 +726,26 @@ async fn edit_account(
         if !store.account(&account.id)?.same_connection(&old) {
             return Err("等待授权期间账号连接配置已变化，请重新打开设置".into());
         }
+        let mut smtp_warning: Option<String> = None;
         if let Err(error) = network::test_with_progress(&account, &secret, &progress) {
-            log_account_connection_failure(&store, "edit_account", "test", &account, &error);
-            let _ = store.log(&format!("账号 {} 配置验证失败：{error}", account.email));
-            return Err(error);
+            if error.starts_with("收件成功，但") {
+                log_account_connection_failure(
+                    &store,
+                    "edit_account",
+                    "smtp_warning",
+                    &account,
+                    &error,
+                );
+                let _ = store.log(&format!(
+                    "账号 {} 收件验证通过，SMTP 暂不可用（已允许继续收件与本地存储）：{error}",
+                    account.email
+                ));
+                smtp_warning = Some(error);
+            } else {
+                log_account_connection_failure(&store, "edit_account", "test", &account, &error);
+                let _ = store.log(&format!("账号 {} 配置验证失败：{error}", account.email));
+                return Err(error);
+            }
         }
         progress("saving");
         if let Err(error) = auth::save_interactive(&account.id, &secret) {
@@ -724,8 +764,18 @@ async fn edit_account(
             return Err(formatted);
         }
         realtime.restart();
-        store.log(&format!("账号 {} 配置已更新，收发验证通过", account.email))?;
-        Ok("账号配置已更新，收发服务器验证通过".into())
+        if let Some(warning) = smtp_warning {
+            store.log(&format!(
+                "账号 {} 配置已更新（收件可用，SMTP 暂不可用：{warning}）",
+                account.email
+            ))?;
+            Ok(format!(
+                "账号配置已更新：收件与本地存档可用，但 SMTP 暂不可用（{warning}）"
+            ))
+        } else {
+            store.log(&format!("账号 {} 配置已更新，收发验证通过", account.email))?;
+            Ok("账号配置已更新，收发服务器验证通过".into())
+        }
     })
     .await
     .map_err(|e| format!("账号配置更新后台任务异常：{e}"))?
