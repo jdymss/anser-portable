@@ -486,6 +486,12 @@ fn smtp_hello_name() -> lettre::transport::smtp::extension::ClientId {
     ClientId::Domain("localhost".into())
 }
 fn smtp(a: &Account, s: &Secret) -> Result<SmtpTransport> {
+    smtp_build(a, Some(s))
+}
+fn smtp_no_auth(a: &Account) -> Result<SmtpTransport> {
+    smtp_build(a, None)
+}
+fn smtp_build(a: &Account, secret: Option<&Secret>) -> Result<SmtpTransport> {
     let route = crate::proxy::route(&a.smtp_host, a.smtp_port).map_err(|e| {
         format!(
             "建立 SMTP 代理路由失败（{}:{}）：{e}",
@@ -548,19 +554,21 @@ fn smtp(a: &Account, s: &Secret) -> Result<SmtpTransport> {
         a.smtp_username.clone()
     };
     let pass = if a.auth == "oauth" {
-        s.access_token.clone()
-    } else if s.smtp_password.is_empty() {
-        s.password.clone()
+        secret.map(|s| s.access_token.clone()).unwrap_or_default()
+    } else if secret.map(|s| s.smtp_password.is_empty()).unwrap_or(true) {
+        secret.map(|s| s.password.clone()).unwrap_or_default()
     } else {
-        s.smtp_password.clone()
+        secret.map(|s| s.smtp_password.clone()).unwrap_or_default()
     };
     let mut builder = builder
         .hello_name(smtp_hello_name())
         .port(route.unwrap_or(a.smtp_port))
-        .timeout(Some(Duration::from_secs(45)))
-        .credentials(Credentials::new(user, pass));
-    if a.auth == "oauth" {
-        builder = builder.authentication(vec![Mechanism::Xoauth2]);
+        .timeout(Some(Duration::from_secs(45)));
+    if let Some(s) = secret {
+        builder = builder.credentials(Credentials::new(user, pass));
+        if a.auth == "oauth" {
+            builder = builder.authentication(vec![Mechanism::Xoauth2]);
+        }
     }
     Ok(builder.build())
 }
@@ -691,16 +699,34 @@ pub fn test_with_progress(a: &Account, s: &Secret, progress: &impl Fn(&str)) -> 
         })?;
     }
     progress("smtp");
-    if !smtp(a, s)
+    let smtp_test = smtp(a, s)
         .map_err(|e| format!("收件成功，但{e}"))?
-        .test_connection()
-        .map_err(|e| {
-            format!(
+        .test_connection();
+    let smtp_ok = match smtp_test {
+        Ok(ok) => ok,
+        Err(e)
+            if e.to_string()
+                .contains("No compatible authentication mechanism was found") =>
+        {
+            // 部分企业内网 SMTP 中继不提供 PLAIN/LOGIN 认证（按内网 IP 放行），自动回退免认证重试
+            smtp_no_auth(a)
+                .map_err(|err| format!("收件成功，但{err}"))?
+                .test_connection()
+                .map_err(|err| {
+                    format!(
+                        "收件成功，但 SMTP 连接失败（{}:{}）：{err}",
+                        a.smtp_host, a.smtp_port
+                    )
+                })?
+        }
+        Err(e) => {
+            return Err(format!(
                 "收件成功，但 SMTP 连接失败（{}:{}）：{e}",
                 a.smtp_host, a.smtp_port
-            )
-        })?
-    {
+            ));
+        }
+    };
+    if !smtp_ok {
         return Err("SMTP 未通过连接测试".into());
     }
     Ok(())
@@ -2720,15 +2746,29 @@ pub fn send(store: &Store, c: &Compose) -> Result<String> {
     send_with(
         store,
         c,
-        |account| smtp(account, &auth::credentials(account)?),
-        |transport, message| {
-            transport.send(message).map(|_| ()).map_err(|error| {
+        |account| smtp(account, &auth::credentials(account)?).map(|t| (account.clone(), t)),
+        |(account, transport), message| {
+            transport.send(message).map(|_| ()).or_else(|error| {
+                let text = error.to_string();
+                // 认证机制不兼容发生在 MAIL FROM 之前，不会造成重复发信，可安全回退到免认证中继重试一次
+                if text.contains("No compatible authentication mechanism was found") {
+                    if let Ok(anon) = smtp_no_auth(account) {
+                        return anon.send(message).map(|_| ()).map_err(|e2| {
+                            let status = if e2.is_permanent() || e2.is_transient() {
+                                "failed"
+                            } else {
+                                "uncertain"
+                            };
+                            (status, e2.to_string())
+                        });
+                    }
+                }
                 let status = if error.is_permanent() || error.is_transient() {
                     "failed"
                 } else {
                     "uncertain"
                 };
-                (status, error.to_string())
+                Err((status, text))
             })
         },
     )
