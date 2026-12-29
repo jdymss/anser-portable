@@ -370,7 +370,10 @@ pub async fn check_custom_update() -> Result<CustomUpdateInfo> {
         .await
         .map_err(|_| "连接更新服务器失败，请检查网络或代理后重试")?;
     if !response.status().is_success() {
-        return Err(format!("更新检查返回异常状态（HTTP {}）", response.status().as_u16()));
+        return Err(format!(
+            "更新检查返回异常状态（HTTP {}）",
+            response.status().as_u16()
+        ));
     }
     let mut body = Vec::new();
     while let Some(chunk) = response
@@ -669,7 +672,9 @@ mod tests {
         .unwrap();
         assert!(info.has_update);
         assert_eq!(info.current_version, "0.1.63-b16");
-        assert!(info.portable_download_url.starts_with("https://github.com/jdymss/anser-portable/"));
+        assert!(info
+            .portable_download_url
+            .starts_with("https://github.com/jdymss/anser-portable/"));
         assert!(info.installer_download_url.ends_with("-setup.exe"));
         assert!(info.is_portable);
     }

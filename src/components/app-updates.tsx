@@ -117,7 +117,12 @@ export function useAppUpdate() {
   }, [checkNow, native, preview]);
 
   const openExternal = useCallback(
-    async (rawUrl: string, errorKey: string) => {
+    async (
+      rawUrl: string,
+      errorKey:
+        | "update.openProjectRepositoryFailed"
+        | "update.openReleasePageFailed",
+    ) => {
       const url = externalUrl(rawUrl) || releasePage;
       if (!native) return;
       try {
