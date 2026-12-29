@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpStream, ToSocketAddrs},
     path::{Path, PathBuf},
     sync::{OnceLock, RwLock},
@@ -20,6 +20,8 @@ use std::{
 
 const STORE_FILE: &str = "tls-trust.json";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
+const MAX_STARTTLS_LINES: usize = 128;
+const MAX_STARTTLS_LINE_BYTES: u64 = 4096;
 
 static STORE_PATH: OnceLock<PathBuf> = OnceLock::new();
 static CACHE: OnceLock<RwLock<TlsTrustStore>> = OnceLock::new();
@@ -145,9 +147,28 @@ fn cache() -> &'static RwLock<TlsTrustStore> {
 }
 
 fn load_from_disk(path: &Path) -> TlsTrustStore {
-    match fs::read(path) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-        Err(_) => TlsTrustStore::default(),
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return TlsTrustStore::default(),
+        Err(e) => {
+            eprintln!("[tls_trust] 读取证书信任配置失败（{}）：{e}", path.display());
+            return TlsTrustStore::default();
+        }
+    };
+    match serde_json::from_slice(&bytes) {
+        Ok(store) => store,
+        Err(e) => {
+            let backup = path.with_extension("json.corrupt");
+            if !backup.exists() {
+                let _ = fs::copy(path, &backup);
+            }
+            eprintln!(
+                "[tls_trust] 证书信任配置文件已损坏（{}），已保留备份 {}：{e}",
+                path.display(),
+                backup.display()
+            );
+            TlsTrustStore::default()
+        }
     }
 }
 
@@ -229,6 +250,25 @@ pub fn build_native_tls_connector(host: &str, port: u16) -> Result<TlsConnector>
         .map_err(|e| format!("初始化 TLS 连接器失败（{host}:{port}）：{e}"))
 }
 
+/// 校验已获取的 DER 证书是否与 `trusted_certs` 中固定的 SHA-256 指纹一致。
+/// 注意：只要存在固定指纹记录，绝不允许被 `ignored_hosts` 白名单静默跳过。
+pub fn verify_der_fingerprint(der: &[u8], host: &str, port: u16) -> Result<()> {
+    let store = snapshot();
+    let Some(trusted) = matching_trusted(&store, host, port) else {
+        return Ok(());
+    };
+    let actual = hex_fingerprint(der);
+    let expected = normalize_fingerprint(&trusted.sha256)?;
+    if actual != expected {
+        return Err(format!(
+            "服务器 {host}:{port} 的证书指纹已发生变化！\n已信任指纹：{}\n当前证书指纹：{}\n为防止中间人攻击，已拒绝连接；如确认服务器更换了证书，请在「设置 → 安全与证书」中重新信任。",
+            trusted.sha256,
+            format_fingerprint(der)
+        ));
+    }
+    Ok(())
+}
+
 /// 握手完成后校验固定信任证书的 SHA-256 指纹，防止中间人替换证书。
 pub fn verify_peer_fingerprint<S: std::io::Read + std::io::Write>(
     stream: &TlsStream<S>,
@@ -236,10 +276,7 @@ pub fn verify_peer_fingerprint<S: std::io::Read + std::io::Write>(
     port: u16,
 ) -> Result<()> {
     let store = snapshot();
-    let Some(trusted) = matching_trusted(&store, host, port) else {
-        return Ok(());
-    };
-    if matching_ignored(&store, host, port).is_some() {
+    if matching_trusted(&store, host, port).is_none() {
         return Ok(());
     }
     let cert = stream
@@ -249,16 +286,46 @@ pub fn verify_peer_fingerprint<S: std::io::Read + std::io::Write>(
     let der = cert
         .to_der()
         .map_err(|e| format!("解析远端证书失败（{host}:{port}）：{e}"))?;
-    let actual = hex_fingerprint(&der);
-    let expected = normalize_fingerprint(&trusted.sha256)?;
-    if actual != expected {
-        return Err(format!(
-            "服务器 {host}:{port} 的证书指纹已发生变化！\n已信任指纹：{}\n当前证书指纹：{}\n为防止中间人攻击，已拒绝连接；如确认服务器更换了证书，请在「设置 → 安全与证书」中重新信任。",
-            trusted.sha256,
-            format_fingerprint(&der)
-        ));
+    verify_der_fingerprint(&der, host, port)
+}
+
+/// 异步 TLS 握手完成后校验固定信任证书的 SHA-256 指纹（用于 HTTPS 代理）。
+pub fn verify_tokio_peer_fingerprint<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+    stream: &tokio_native_tls::TlsStream<S>,
+    host: &str,
+    port: u16,
+) -> Result<()> {
+    let store = snapshot();
+    if matching_trusted(&store, host, port).is_none() {
+        return Ok(());
     }
-    Ok(())
+    let cert = stream
+        .get_ref()
+        .peer_certificate()
+        .map_err(|e| format!("读取代理远端证书失败（{host}:{port}）：{e}"))?
+        .ok_or_else(|| format!("代理服务器未返回 TLS 证书（{host}:{port}）"))?;
+    let der = cert
+        .to_der()
+        .map_err(|e| format!("解析代理远端证书失败（{host}:{port}）：{e}"))?;
+    verify_der_fingerprint(&der, host, port)
+}
+
+/// 返回所有自定义 CA 根证书 PEM，供 reqwest / lettre 传输层统一注入。
+pub fn custom_ca_pems() -> Vec<String> {
+    snapshot()
+        .custom_cas
+        .into_iter()
+        .map(|ca| ca.pem)
+        .filter(|pem| !pem.trim().is_empty())
+        .collect()
+}
+
+/// 返回指定 `host:port` 已固定信任的证书 PEM（若有）。
+pub fn trusted_cert_pem(host: &str, port: u16) -> Option<String> {
+    let store = snapshot();
+    matching_trusted(&store, host, port)
+        .map(|t| t.pem)
+        .filter(|pem| !pem.trim().is_empty())
 }
 
 /// 为指定 `host:port` 的 EWS HTTP 客户端应用自定义 CA 与作用域白名单。
@@ -279,9 +346,7 @@ pub fn apply_reqwest_tls(
                 builder = builder.add_root_certificate(cert);
             }
         }
-        builder = builder
-            .danger_accept_invalid_certs(true)
-            .danger_accept_invalid_hostnames(true);
+        // reqwest 同步客户端不暴露握手后指纹回调，此处仅注入已固定证书 PEM，不静默放宽校验
     } else if let Some(ignored) = matching_ignored(&store, host, port) {
         if ignored.ignore_invalid_cert {
             builder = builder.danger_accept_invalid_certs(true);
@@ -293,11 +358,13 @@ pub fn apply_reqwest_tls(
     Ok(builder)
 }
 
-/// 为 `lettre` SMTP 传输层按 `host:port` 判断是否放宽 TLS 校验。
+/// 为 `lettre` SMTP 传输层按 `host:port` 判断是否显式加入忽略白名单。
+/// 注意：`lettre` 同步 `SmtpTransport` 不暴露握手后 `peer_certificate`，因此不能对仅固定指纹
+/// 的主机直接关闭 TLS 校验；已固定证书应通过 `trusted_cert_pem` + `custom_ca_pems` 注入信任根。
 pub fn is_smtp_host_relaxed(host: &str, port: u16) -> (bool, bool) {
     let store = snapshot();
     if matching_trusted(&store, host, port).is_some() {
-        return (true, true);
+        return (false, false);
     }
     if let Some(ignored) = matching_ignored(&store, host, port) {
         return (ignored.ignore_invalid_cert, ignored.ignore_hostname_mismatch);
@@ -348,7 +415,14 @@ fn connect_raw_tcp(host: &str, port: u16) -> Result<TcpStream> {
 
 fn read_line_trimmed(reader: &mut BufReader<TcpStream>) -> Result<String> {
     let mut line = String::new();
-    reader.read_line(&mut line).map_err(err)?;
+    let n = reader
+        .by_ref()
+        .take(MAX_STARTTLS_LINE_BYTES)
+        .read_line(&mut line)
+        .map_err(err)?;
+    if n as u64 >= MAX_STARTTLS_LINE_BYTES && !line.ends_with('\n') {
+        return Err("服务器 STARTTLS 响应单行过长，已终止探测".into());
+    }
     Ok(line.trim().to_string())
 }
 
@@ -361,15 +435,16 @@ fn negotiate_starttls(tcp: TcpStream, protocol: &str) -> Result<TcpStream> {
                 .get_mut()
                 .write_all(b"a001 STARTTLS\r\n")
                 .map_err(err)?;
-            loop {
+            for _ in 0..MAX_STARTTLS_LINES {
                 let line = read_line_trimmed(&mut reader)?;
                 if line.starts_with("a001 OK") {
-                    break;
+                    return Ok(reader.into_inner());
                 }
                 if line.starts_with("a001 ") || line.is_empty() {
                     return Err(format!("IMAP STARTTLS 协商失败：{line}"));
                 }
             }
+            Err("IMAP STARTTLS 响应行数超出限制，已终止探测".into())
         }
         "pop_starttls" => {
             let greeting = read_line_trimmed(&mut reader)?;
@@ -381,6 +456,7 @@ fn negotiate_starttls(tcp: TcpStream, protocol: &str) -> Result<TcpStream> {
             if !reply.starts_with("+OK") {
                 return Err(format!("POP3 STLS 协商失败：{reply}"));
             }
+            Ok(reader.into_inner())
         }
         "smtp_starttls" => {
             let greeting = read_line_trimmed(&mut reader)?;
@@ -391,21 +467,26 @@ fn negotiate_starttls(tcp: TcpStream, protocol: &str) -> Result<TcpStream> {
                 .get_mut()
                 .write_all(b"EHLO anser.local\r\n")
                 .map_err(err)?;
-            loop {
+            let mut got_end = false;
+            for _ in 0..MAX_STARTTLS_LINES {
                 let line = read_line_trimmed(&mut reader)?;
                 if line.starts_with("250 ") || line.is_empty() {
+                    got_end = !line.is_empty();
                     break;
                 }
+            }
+            if !got_end {
+                return Err("SMTP EHLO 响应异常或行数超出限制，已终止探测".into());
             }
             reader.get_mut().write_all(b"STARTTLS\r\n").map_err(err)?;
             let reply = read_line_trimmed(&mut reader)?;
             if !reply.starts_with("220") {
                 return Err(format!("SMTP STARTTLS 协商失败：{reply}"));
             }
+            Ok(reader.into_inner())
         }
-        _ => {}
+        _ => Ok(reader.into_inner()),
     }
-    Ok(reader.into_inner())
 }
 
 // ==================== Tauri 命令 ====================
@@ -519,6 +600,15 @@ pub fn add_ssl_whitelist_host(
 ) -> Result<TlsTrustStore> {
     let host = normalize_host(&host)?;
     let mut guard = cache().write().map_err(err)?;
+    if guard
+        .trusted_certs
+        .iter()
+        .any(|c| c.host == host && c.port == port)
+    {
+        return Err(format!(
+            "服务器 {host}:{port} 已启用证书指纹固定信任。为防止指纹校验被绕过，请先在「已信任证书」中移除该记录后再添加白名单。"
+        ));
+    }
     guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
     guard.ignored_hosts.push(IgnoredHost {
         host,
@@ -595,5 +685,42 @@ mod tests {
             normalize_host("  Mail.Example.COM ").unwrap(),
             "mail.example.com"
         );
+    }
+
+    #[test]
+    fn pinned_cert_is_never_bypassed_by_whitelist() {
+        let host = "pin-test.internal.invalid";
+        let port = 9465;
+        let expected_der = b"fake-expected-cert-der";
+        let wrong_der = b"fake-mitm-cert-der";
+        {
+            let mut guard = cache().write().unwrap();
+            guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
+            guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+            guard.trusted_certs.push(TrustedCertificate {
+                host: host.into(),
+                port,
+                sha256: format_fingerprint(expected_der),
+                pem: String::new(),
+                note: String::new(),
+                added_at: now_rfc3339(),
+            });
+            guard.ignored_hosts.push(IgnoredHost {
+                host: host.into(),
+                port,
+                ignore_invalid_cert: true,
+                ignore_hostname_mismatch: true,
+                note: String::new(),
+                added_at: now_rfc3339(),
+            });
+        }
+        assert!(verify_der_fingerprint(expected_der, host, port).is_ok());
+        assert!(verify_der_fingerprint(wrong_der, host, port).is_err());
+        assert_eq!(is_smtp_host_relaxed(host, port), (false, false));
+        {
+            let mut guard = cache().write().unwrap();
+            guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
+            guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+        }
     }
 }

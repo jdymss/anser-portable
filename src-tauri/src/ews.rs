@@ -649,6 +649,11 @@ pub fn http_client(
     if let Some(config) = proxy {
         builder = builder.proxy(crate::proxy::http_proxy(config, proxy_password)?);
     }
+    for pem in crate::tls_trust::custom_ca_pems() {
+        if let Ok(cert) = reqwest::Certificate::from_pem(pem.as_bytes()) {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
     builder
         .build()
         .map_err(|e| format!("EWS HTTP 客户端初始化失败：{e}"))

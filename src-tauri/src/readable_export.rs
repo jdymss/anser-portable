@@ -305,9 +305,15 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
         }
     }
     if !updates.is_empty() {
-        if let Ok(db) = store.db() {
-            for (id, json) in updates {
-                let _ = db.execute("UPDATE messages SET data=?1 WHERE id=?2", rusqlite::params![json, id]);
+        if let Ok(mut db) = store.db() {
+            if let Ok(tx) = db.transaction() {
+                for (id, json) in updates {
+                    let _ = tx.execute(
+                        "UPDATE messages SET data=?1 WHERE id=?2",
+                        rusqlite::params![json, id],
+                    );
+                }
+                let _ = tx.commit();
             }
         }
     }

@@ -40,7 +40,7 @@ fs.writeFileSync(
   "utf8",
 );
 
-const readme = `雁信（Anser）定制绿色便携版 v${version}
+const readme = `Anser 定制绿色便携版 v${version}
 ======================================
 
 使用说明：

@@ -670,7 +670,7 @@ export function AccountDialog({
                     <p role="alert" className="form-error">
                       {error}
                     </p>
-                    {/证书|憑證|certificate|untrusted|self[- ]?signed|expired|mismatch|-2146762487|-2146762481|-2146762495|ssl|tls/i.test(
+                    {/证书|憑證|certificate|cert|untrusted|self[- ]?signed|expired|mismatch|unknown issuer|verify failed|-2146762487|-2146762481|-2146762495/i.test(
                       error,
                     ) && (
                       <Button
@@ -711,7 +711,7 @@ export function AccountDialog({
                             .then(() => {
                               setError("");
                               toast.success(
-                                `已将 ${targetHost}:${targetPort} 加入 SSL 白名单，请重新点击「验证并连接邮箱」`,
+                                `已将 ${targetHost}:${targetPort} 加入 SSL 忽略白名单（跳过证书校验），请重新点击「验证并连接邮箱」；如需防中间人攻击，请改在设置页固定证书指纹`,
                               );
                             })
                             .catch((err) => {
@@ -720,7 +720,7 @@ export function AccountDialog({
                         }}
                       >
                         <ShieldCheck size={15} />
-                        一键信任此服务器并加入 SSL 白名单
+                        将此服务器加入 SSL 忽略白名单
                       </Button>
                     )}
                   </div>

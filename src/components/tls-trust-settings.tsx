@@ -144,7 +144,11 @@ export function TlsTrustSettings() {
       });
       setStore(next);
       setProbeResult({ ...probeResult, trusted: true });
-      toast.success(`已信任 ${probeResult.host}:${probeResult.port} 的证书`);
+      toast.success(
+        probeResult.whitelisted
+          ? `已固定信任 ${probeResult.host}:${probeResult.port} 的证书（指纹校验优先于白名单，白名单不再跳过校验）`
+          : `已信任 ${probeResult.host}:${probeResult.port} 的证书`,
+      );
     } catch (error) {
       toast.error(`信任证书失败：${String(error)}`);
     } finally {
@@ -210,6 +214,13 @@ export function TlsTrustSettings() {
         port,
       });
       setStore(next);
+      if (
+        probeResult &&
+        probeResult.host === host &&
+        probeResult.port === port
+      ) {
+        setProbeResult({ ...probeResult, trusted: false });
+      }
       toast.success(`已移除 ${host}:${port} 的信任证书`);
     } catch (error) {
       toast.error(`移除失败：${String(error)}`);
@@ -226,6 +237,13 @@ export function TlsTrustSettings() {
         port,
       });
       setStore(next);
+      if (
+        probeResult &&
+        probeResult.host === host &&
+        probeResult.port === port
+      ) {
+        setProbeResult({ ...probeResult, whitelisted: false });
+      }
       toast.success(`已移除 ${host}:${port} 的白名单规则`);
     } catch (error) {
       toast.error(`移除失败：${String(error)}`);
@@ -304,6 +322,14 @@ export function TlsTrustSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
+        {portable?.portable && (
+          <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
+            <span className="font-medium">便携模式安全提示：</span>
+            为支持整包拷贝迁移，凭据库主密钥 <code>.vault.key</code> 与加密库{" "}
+            <code>credentials.vault</code> 同时保存在 <code>data/</code> 目录内。
+            请妥善保管整个便携目录，<strong>切勿</strong>将其直接上传到公开网盘、共享文件夹或代码仓库。
+          </div>
+        )}
         <div className="flex flex-wrap gap-2">
           <Button
             size="sm"
@@ -399,12 +425,25 @@ export function TlsTrustSettings() {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy}
+                  disabled={busy || probeResult.trusted}
+                  title={
+                    probeResult.trusted
+                      ? "已启用证书指纹固定信任；如需改为白名单，请先移除固定证书记录"
+                      : undefined
+                  }
                   onClick={() => void handleWhitelistProbe()}
                 >
-                  {probeResult.whitelisted ? "已在忽略白名单中" : "加入 SSL 忽略白名单"}
+                  {probeResult.trusted
+                    ? "已固定指纹（不可加白名单）"
+                    : probeResult.whitelisted
+                      ? "已在忽略白名单中"
+                      : "加入 SSL 忽略白名单"}
                 </Button>
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                说明：IMAP、POP3 与 HTTPS 代理在握手后强制校验 SHA-256 指纹（白名单无法跳过已固定指纹）；
+                SMTP 与 EWS 仅注入已固定证书 PEM 或自定义 CA 作为信任根，不静默放宽校验。
+              </p>
             </div>
           )}
         </section>

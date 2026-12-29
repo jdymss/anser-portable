@@ -120,12 +120,12 @@ async fn prepare(
     let mut stream: Box<dyn ProxyStream> = if config.kind == "https" {
         let connector = crate::tls_trust::build_native_tls_connector(&config.host, config.port)
             .map_err(|_| "代理 TLS 初始化失败")?;
-        Box::new(
-            tokio_native_tls::TlsConnector::from(connector)
-                .connect(&config.host, stream)
-                .await
-                .map_err(|_| "代理 TLS 验证失败")?,
-        )
+        let tls_stream = tokio_native_tls::TlsConnector::from(connector)
+            .connect(&config.host, stream)
+            .await
+            .map_err(|_| "代理 TLS 验证失败")?;
+        crate::tls_trust::verify_tokio_peer_fingerprint(&tls_stream, &config.host, config.port)?;
+        Box::new(tls_stream)
     } else {
         Box::new(stream)
     };
