@@ -46,6 +46,7 @@ jobs:
 
       - name: Build Windows NSIS installer
         env:
+          ANSER_BUILD_NUMBER: ${{ github.run_number }}
           MAIL_GOOGLE_CLIENT_ID: ${{ secrets.MAIL_GOOGLE_CLIENT_ID || '' }}
           MAIL_GOOGLE_CLIENT_SECRET: ${{ secrets.MAIL_GOOGLE_CLIENT_SECRET || '' }}
           MAIL_MICROSOFT_CLIENT_ID: ${{ secrets.MAIL_MICROSOFT_CLIENT_ID || '' }}

@@ -8,7 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const API: &str = "https://api.github.com/repos/ansermail/anser/releases";
+const API: &str = "https://api.github.com/repos/jdymss/anser-portable/releases";
+const LATEST_API: &str = "https://api.github.com/repos/jdymss/anser-portable/releases/latest";
+const RELEASES_URL: &str = "https://github.com/jdymss/anser-portable/releases";
+const LATEST_MAX_BYTES: usize = 1024 * 1024;
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 20;
 const PAGE_BYTES: usize = 2 * 1024 * 1024;
@@ -217,6 +220,179 @@ fn cache() -> &'static Mutex<Cache> {
     static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(BTreeMap::new()))
 }
+#[derive(Clone, Deserialize)]
+struct ApiReleaseAsset {
+    name: String,
+    browser_download_url: String,
+}
+#[derive(Clone, Deserialize)]
+struct ApiLatestRelease {
+    tag_name: String,
+    name: Option<String>,
+    body: Option<String>,
+    html_url: Option<String>,
+    published_at: Option<String>,
+    #[serde(default)]
+    assets: Vec<ApiReleaseAsset>,
+}
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub name: String,
+    pub body: String,
+    pub published_at: String,
+    pub release_url: String,
+    pub portable_download_url: String,
+    pub installer_download_url: String,
+    pub is_portable: bool,
+}
+
+fn current_build_number() -> u64 {
+    env!("ANSER_BUILD_NUMBER").parse::<u64>().unwrap_or(0)
+}
+fn current_display_version(pkg_ver: &str, build_num: u64) -> String {
+    if build_num > 0 {
+        format!("{pkg_ver}-b{build_num}")
+    } else {
+        pkg_ver.to_string()
+    }
+}
+fn parse_tag_and_build(tag: &str) -> Option<(Version, Option<u64>)> {
+    let trimmed = tag.trim();
+    let stripped = trimmed.strip_prefix('v').unwrap_or(trimmed);
+    if let Some((base, suffix)) = stripped.split_once("-b") {
+        let base_ver = Version::parse(base).ok()?;
+        let build = suffix.parse::<u64>().ok()?;
+        return Some((base_ver, Some(build)));
+    }
+    let ver = Version::parse(stripped).ok()?;
+    Some((ver, None))
+}
+fn is_newer_build(current_ver: &Version, current_build: u64, latest_tag: &str) -> bool {
+    let Some((latest_ver, latest_build)) = parse_tag_and_build(latest_tag) else {
+        return false;
+    };
+    if latest_ver > *current_ver {
+        return true;
+    }
+    if latest_ver == *current_ver {
+        if let Some(remote_build) = latest_build {
+            return current_build > 0 && remote_build > current_build;
+        }
+    }
+    false
+}
+fn trusted_github_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.starts_with("https://github.com/jdymss/anser-portable/") {
+        trimmed.to_string()
+    } else {
+        String::new()
+    }
+}
+fn build_custom_update_info(
+    pkg_ver: &str,
+    current_build: u64,
+    is_portable: bool,
+    latest: ApiLatestRelease,
+) -> Result<CustomUpdateInfo> {
+    let current_ver = Version::parse(pkg_ver).map_err(|_| "当前版本号格式无效")?;
+    let has_update = is_newer_build(&current_ver, current_build, &latest.tag_name);
+    let mut portable_download_url = String::new();
+    let mut installer_download_url = String::new();
+    for asset in &latest.assets {
+        let lower = asset.name.to_ascii_lowercase();
+        let url = trusted_github_url(&asset.browser_download_url);
+        if url.is_empty() {
+            continue;
+        }
+        if lower.contains("portable") && lower.ends_with(".zip") && portable_download_url.is_empty()
+        {
+            portable_download_url = url;
+        } else if lower.ends_with("-setup.exe") && installer_download_url.is_empty() {
+            installer_download_url = url;
+        }
+    }
+    let release_url = latest
+        .html_url
+        .as_deref()
+        .map(trusted_github_url)
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| RELEASES_URL.to_string());
+    Ok(CustomUpdateInfo {
+        current_version: current_display_version(pkg_ver, current_build),
+        latest_version: latest.tag_name,
+        has_update,
+        name: latest.name.unwrap_or_default(),
+        body: latest.body.unwrap_or_default(),
+        published_at: latest.published_at.unwrap_or_default(),
+        release_url,
+        portable_download_url,
+        installer_download_url,
+        is_portable,
+    })
+}
+fn github_client() -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(15))
+        .user_agent(concat!("Anser/", env!("CARGO_PKG_VERSION")))
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::ACCEPT,
+                "application/vnd.github+json".parse().unwrap(),
+            );
+            headers.insert("X-GitHub-Api-Version", "2022-11-28".parse().unwrap());
+            headers
+        });
+    let (proxy, password) = crate::proxy::current()?;
+    if let Some(proxy) = proxy {
+        builder = builder.proxy(
+            crate::proxy::http_proxy(&proxy, &password).map_err(|_| "更新检查代理配置不可用")?,
+        );
+    }
+    builder.build().map_err(|_| "无法初始化更新检查请求".into())
+}
+/// Check `jdymss/anser-portable` public Releases without requiring signing keys
+/// or GitHub tokens. Compares both SemVer and injected `ANSER_BUILD_NUMBER`.
+#[tauri::command]
+pub async fn check_custom_update() -> Result<CustomUpdateInfo> {
+    let client = github_client()?;
+    let mut response = client
+        .get(LATEST_API)
+        .send()
+        .await
+        .map_err(|_| "连接更新服务器失败，请检查网络或代理后重试")?;
+    if !response.status().is_success() {
+        return Err(format!("更新检查返回异常状态（HTTP {}）", response.status().as_u16()));
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "读取更新信息失败，请稍后重试")?
+    {
+        if body.len().saturating_add(chunk.len()) > LATEST_MAX_BYTES {
+            return Err("更新响应超出大小限制，已中止".into());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let latest: ApiLatestRelease =
+        serde_json::from_slice(&body).map_err(|_| "更新信息格式无效，请稍后重试")?;
+    build_custom_update_info(
+        env!("CARGO_PKG_VERSION"),
+        current_build_number(),
+        crate::portable::is_portable(),
+        latest,
+    )
+}
+
 #[tauri::command]
 pub async fn update_release_history(
     current_version: String,
@@ -454,6 +630,50 @@ mod tests {
             assert!(bounds(current, target).is_err());
         }
     }
+    #[test]
+    fn custom_update_compares_build_numbers_and_filters_assets() {
+        let current = Version::parse("0.1.63").unwrap();
+        assert!(is_newer_build(&current, 16, "v0.1.63-b17"));
+        assert!(!is_newer_build(&current, 16, "v0.1.63-b16"));
+        assert!(!is_newer_build(&current, 16, "v0.1.63-b15"));
+        assert!(is_newer_build(&current, 99, "v0.1.64"));
+        assert!(!is_newer_build(&current, 0, "v0.1.63-b17"));
+        assert!(is_newer_build(&current, 0, "v0.1.64"));
+
+        let info = build_custom_update_info(
+            "0.1.63",
+            16,
+            true,
+            ApiLatestRelease {
+                tag_name: "v0.1.63-b17".into(),
+                name: Some("Anser 定制版 v0.1.63-b17".into()),
+                body: Some("更新说明".into()),
+                html_url: Some("https://github.com/jdymss/anser-portable/releases/tag/v0.1.63-b17".into()),
+                published_at: Some("2026-12-29T10:00:00Z".into()),
+                assets: vec![
+                    ApiReleaseAsset {
+                        name: "Anser-Portable-0.1.63-win-x64.zip".into(),
+                        browser_download_url: "https://evil.example/fake.zip".into(),
+                    },
+                    ApiReleaseAsset {
+                        name: "Anser-Portable-0.1.63-win-x64.zip".into(),
+                        browser_download_url: "https://github.com/jdymss/anser-portable/releases/download/v0.1.63-b17/Anser-Portable-0.1.63-win-x64.zip".into(),
+                    },
+                    ApiReleaseAsset {
+                        name: "Anser_0.1.63_x64-setup.exe".into(),
+                        browser_download_url: "https://github.com/jdymss/anser-portable/releases/download/v0.1.63-b17/Anser_0.1.63_x64-setup.exe".into(),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+        assert!(info.has_update);
+        assert_eq!(info.current_version, "0.1.63-b16");
+        assert!(info.portable_download_url.starts_with("https://github.com/jdymss/anser-portable/"));
+        assert!(info.installer_download_url.ends_with("-setup.exe"));
+        assert!(info.is_portable);
+    }
+
     #[tokio::test]
     #[ignore = "manual live read of public GitHub release metadata"]
     async fn live_public_release_range() {

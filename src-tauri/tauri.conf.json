@@ -81,7 +81,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENERTZERDE4MUIwQ0U2M0QKUldROTVnd2JHTjNtemF3ZTUzWXFTZDRUM1VZdm8vZStZV2l6WXNHYTRMcGxGaUIxZ1RuWUtSWEkK",
       "endpoints": [
-        "https://github.com/ansermail/anser/releases/latest/download/latest.json"
+        "https://github.com/jdymss/anser-portable/releases/latest/download/latest.json"
       ]
     }
   }

@@ -3109,6 +3109,7 @@ pub fn run() {
             mail_print::print_mail,
             restart_for_update,
             update_history::update_release_history,
+            update_history::check_custom_update,
             take_eml_paths,
             take_notification_mail,
             take_mailto_links,

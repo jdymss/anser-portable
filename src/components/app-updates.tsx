@@ -1,5 +1,4 @@
 import { dateLocale, t } from "@/lib/i18n";
-import { isLinux } from "@/lib/platform";
 import {
   useCallback,
   useEffect,
@@ -10,10 +9,9 @@ import {
   type ReactNode,
 } from "react";
 import { version as buildVersion } from "../../package.json";
-import { BundleType, getBundleType, getVersion } from "@tauri-apps/api/app";
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { Download, RefreshCw, RotateCw, Github } from "lucide-react";
+import { Download, RefreshCw, Github } from "lucide-react";
 import { toast } from "sonner";
 import { Button, ButtonLabel } from "./ui/button";
 import {
@@ -33,98 +31,64 @@ import {
   DialogHeader,
   DialogTitle,
 } from "./ui/dialog";
-import { Progress } from "./ui/progress";
 import { Separator } from "./ui/separator";
-import { Skeleton } from "./ui/skeleton";
 import { Alert, AlertDescription } from "./ui/alert";
 import { externalUrl, renderReleaseNotes } from "../lib/release-notes";
 
-import {
-  checkedHistory,
-  releaseRange,
-  releaseVersion,
-  type ReleaseRecord,
-} from "../lib/release-history";
-
-type HistoryState = {
-  range: string;
-  phase: "loading" | "ready" | "error";
-  releases: ReleaseRecord[];
-  error: string;
+type CustomUpdateInfo = {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  name: string;
+  body: string;
+  publishedAt: string;
+  releaseUrl: string;
+  portableDownloadUrl: string;
+  installerDownloadUrl: string;
+  isPortable: boolean;
 };
-const releasePage = "https://github.com/ansermail/anser/releases";
-type Phase =
-  | "idle"
-  | "checking"
-  | "available"
-  | "downloading"
-  | "ready"
-  | "installing"
-  | "installed"
-  | "restarting";
+
+const repositoryUrl = "https://github.com/jdymss/anser-portable";
+const releasePage = "https://github.com/jdymss/anser-portable/releases";
+
+type Phase = "idle" | "checking" | "available";
 
 export function useAppUpdate() {
-  const [update, setUpdate] = useState<Update | null>(null);
+  const [update, setUpdate] = useState<CustomUpdateInfo | null>(null);
   const [version, setVersion] = useState(buildVersion);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [history, setHistory] = useState<HistoryState | null>(null);
-  const historyRequest = useRef(0);
-  const resource = useRef<Update | null>(null);
   const busy = useRef(false);
-  const pinned = useRef(false);
   const mounted = useRef(false);
   const native = isTauri();
   const preview = import.meta.env.DEV;
-  const linux = native && isLinux();
-  const [linuxUpdater, setLinuxUpdater] = useState<boolean | null>(null);
-  const detectingLinuxBundle = linux && linuxUpdater === null;
-  const manual = linux && linuxUpdater === false;
-  const supportsUpdater = !linux || linuxUpdater === true;
 
   const checkNow = useCallback(async () => {
-    if (!native || !supportsUpdater || busy.current || pinned.current) return;
+    if (!native || busy.current) return;
     busy.current = true;
     setError("");
     setPhase("checking");
     try {
-      const next = await check({ timeout: 15000 });
-      if (!mounted.current) {
-        await next?.close();
-        return;
+      const info = await invoke<CustomUpdateInfo>("check_custom_update");
+      if (!mounted.current) return;
+      if (info.currentVersion) setVersion(info.currentVersion);
+      if (info.hasUpdate) {
+        setUpdate(info);
+        setPhase("available");
+      } else {
+        setUpdate(null);
+        setPhase("idle");
       }
-      const previous = resource.current;
-      resource.current = next;
-      setUpdate(next);
-      setHistory(null);
-      setPhase(next ? "available" : "idle");
-      await previous?.close().catch(() => {});
     } catch (e) {
       if (mounted.current) {
         setError(t("update.updatesFailed", { value0: String(e) }));
-        setPhase(resource.current ? "available" : "idle");
+        setPhase((current) => (current === "available" ? current : "idle"));
       }
     } finally {
       busy.current = false;
     }
-  }, [native, supportsUpdater]);
-
-  useEffect(() => {
-    if (!linux) return;
-    let active = true;
-    void getBundleType()
-      .then((bundle) => {
-        if (active) setLinuxUpdater(bundle === BundleType.AppImage);
-      })
-      .catch(() => {
-        if (active) setLinuxUpdater(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [linux]);
+  }, [native]);
 
   useEffect(() => {
     mounted.current = true;
@@ -132,144 +96,39 @@ export function useAppUpdate() {
     if (native) {
       void getVersion()
         .then((v) => {
-          if (active && mounted.current) setVersion(v);
+          if (active && mounted.current) setVersion((cur) => cur || v);
         })
         .catch(() => {});
     }
     const timer =
-      native && supportsUpdater && !preview
+      native && !preview
         ? window.setTimeout(() => void checkNow(), 3000)
         : undefined;
     const interval =
-      native && supportsUpdater && !preview
+      native && !preview
         ? window.setInterval(() => void checkNow(), 6 * 60 * 60 * 1000)
         : undefined;
     return () => {
       active = false;
       mounted.current = false;
-      historyRequest.current++;
       window.clearTimeout(timer);
       window.clearInterval(interval);
-      void resource.current?.close().catch(() => {});
-      resource.current = null;
     };
-  }, [checkNow, linux, native, preview, supportsUpdater]);
+  }, [checkNow, native, preview]);
 
-  const loadHistory = useCallback(async () => {
-    const current = resource.current;
-    if (!native || !current || !mounted.current) return;
-    const request = ++historyRequest.current;
-    const range = releaseRange(current.currentVersion, current.version);
-    setHistory({ range, phase: "loading", releases: [], error: "" });
-    try {
-      const value = await invoke("update_release_history", {
-        currentVersion: current.currentVersion,
-        targetVersion: current.version,
-      });
-      const data = checkedHistory(
-        value,
-        current.currentVersion,
-        current.version,
-      );
-      if (
-        !mounted.current ||
-        historyRequest.current !== request ||
-        resource.current !== current
-      )
-        return;
-      setHistory({ range, phase: "ready", releases: data.releases, error: "" });
-    } catch (error) {
-      if (
-        !mounted.current ||
-        historyRequest.current !== request ||
-        resource.current !== current
-      )
-        return;
-      setHistory({ range, phase: "error", releases: [], error: String(error) });
-    }
-  }, [native]);
-  useEffect(() => {
-    if (!native || !open || !update) return;
-    void loadHistory();
-    return () => {
-      historyRequest.current++;
-    };
-  }, [native, open, update, loadHistory]);
+  const openExternal = useCallback(
+    async (rawUrl: string, errorKey: string) => {
+      const url = externalUrl(rawUrl) || releasePage;
+      if (!native) return;
+      try {
+        await invoke("open_mail_link", { url });
+      } catch (e) {
+        toast.error(t(errorKey, { value0: String(e) }));
+      }
+    },
+    [native],
+  );
 
-  const download = async () => {
-    const current = resource.current;
-    if (!current || busy.current || preview) return;
-    busy.current = true;
-    setPhase("downloading");
-    setError("");
-    setProgress(null);
-    let received = 0,
-      total: number | undefined;
-    try {
-      await current.download(
-        (event) => {
-          if (!mounted.current) return;
-          if (event.event === "Started") total = event.data.contentLength;
-          if (event.event === "Progress") received += event.data.chunkLength;
-          setProgress(
-            event.event === "Finished"
-              ? 100
-              : total
-                ? Math.min(100, Math.round((received / total) * 100))
-                : null,
-          );
-        },
-        { timeout: 120000 },
-      );
-      if (mounted.current) {
-        pinned.current = true;
-        setPhase("ready");
-      }
-    } catch (e) {
-      if (mounted.current) {
-        setError(
-          t("update.download.verifyFailed", {
-            value0: String(e),
-          }),
-        );
-        setPhase("available");
-      }
-    } finally {
-      busy.current = false;
-    }
-  };
-  const restart = async () => {
-    if (busy.current || preview) return;
-    busy.current = true;
-    setError("");
-    setPhase("restarting");
-    try {
-      await invoke("restart_for_update");
-    } catch (e) {
-      setError(t("update.installedButRestartFailed", { value0: String(e) }));
-      setPhase("installed");
-    } finally {
-      busy.current = false;
-    }
-  };
-  const install = async () => {
-    const current = resource.current;
-    if (!current || phase !== "ready" || busy.current || preview) return;
-    busy.current = true;
-    setError("");
-    setPhase("installing");
-    try {
-      await current.install();
-      setPhase("installed");
-    } catch (e) {
-      setError(t("update.installationFailed", { value0: String(e) }));
-      setPhase("ready");
-      busy.current = false;
-      return;
-    }
-    busy.current = false;
-    await restart();
-  };
   return {
     update,
     version,
@@ -277,17 +136,10 @@ export function useAppUpdate() {
     error,
     open,
     setOpen,
-    progress,
-    history,
-    loadHistory,
     native,
     preview,
-    detectingLinuxBundle,
-    manual,
     checkNow,
-    download,
-    install,
-    restart,
+    openExternal,
   };
 }
 type Updates = ReturnType<typeof useAppUpdate>;
@@ -320,22 +172,25 @@ function ReleaseNotes({ body, native }: { body: string; native: boolean }) {
 }
 
 function VersionNotes({
-  release,
+  info,
   native,
 }: {
-  release: ReleaseRecord;
+  info: CustomUpdateInfo;
   native: boolean;
 }) {
-  const date = new Date(release.publishedAt);
+  const date = new Date(info.publishedAt);
+  const title = info.latestVersion.startsWith("v")
+    ? info.latestVersion
+    : `v${info.latestVersion}`;
   return (
     <Card>
       <CardHeader>
-        <CardTitle>v{release.version}</CardTitle>
+        <CardTitle>{title}</CardTitle>
         <CardDescription>
-          {release.name && <span>{release.name}</span>}
-          {release.name && !Number.isNaN(date.getTime()) && " · "}
+          {info.name && <span>{info.name}</span>}
+          {info.name && !Number.isNaN(date.getTime()) && " · "}
           {!Number.isNaN(date.getTime()) && (
-            <time dateTime={release.publishedAt}>
+            <time dateTime={info.publishedAt}>
               {date.toLocaleDateString(dateLocale(), {
                 year: "numeric",
                 month: "long",
@@ -346,8 +201,8 @@ function VersionNotes({
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {release.body.trim() ? (
-          <ReleaseNotes body={release.body} native={native} />
+        {info.body.trim() ? (
+          <ReleaseNotes body={info.body} native={native} />
         ) : (
           <p className="text-sm text-muted-foreground">
             {t("update.noReleaseNotesAvailable")}
@@ -355,64 +210,6 @@ function VersionNotes({
         )}
       </CardContent>
     </Card>
-  );
-}
-function UpdateHistory({ updates: u }: { updates: Updates }) {
-  const next = u.update!;
-  const state =
-    u.history?.range === releaseRange(next.currentVersion, next.version)
-      ? u.history
-      : null;
-  if (!state || state.phase === "loading")
-    return (
-      <div role="status" className="flex flex-col gap-3">
-        <p className="text-sm text-muted-foreground">
-          {t("update.loadingReleaseHistory")}
-        </p>
-        <Skeleton className="h-24 w-full" />
-        <Skeleton className="h-24 w-full" />
-      </div>
-    );
-  if (state.phase === "ready")
-    return (
-      <div className="flex flex-col gap-6">
-        {state.releases.map((release) => (
-          <VersionNotes
-            key={release.version}
-            release={release}
-            native={u.native}
-          />
-        ))}
-      </div>
-    );
-  return (
-    <div className="flex flex-col gap-6">
-      <Alert>
-        <AlertDescription className="flex flex-col gap-3">
-          <p>
-            {t("update.loadCompleteHistoryTarget")}
-            {state.error}
-          </p>
-          <Button
-            variant="outline"
-            size="sm"
-            className="self-start"
-            onClick={() => void u.loadHistory()}
-          >
-            {t("update.reloadReleaseHistory")}
-          </Button>
-        </AlertDescription>
-      </Alert>
-      <VersionNotes
-        native={u.native}
-        release={{
-          version: releaseVersion(next.version),
-          name: t("update.targetVersionNotes"),
-          body: next.body || "",
-          publishedAt: "",
-        }}
-      />
-    </div>
   );
 }
 
@@ -424,7 +221,7 @@ export function UpdateIndicator({ updates }: { updates: Updates }) {
       size="icon-sm"
       aria-label={t("update.newVersionAvailableOpen")}
       title={t("update.anserAvailable", {
-        value0: updates.update.version,
+        value0: updates.update.latestVersion,
       })}
       onClick={() => updates.setOpen(true)}
     >
@@ -460,30 +257,8 @@ export function UpdateSettings({
           <Button
             variant={updates.update ? "outline" : "default"}
             aria-busy={checking}
-            disabled={
-              !updates.native ||
-              updates.detectingLinuxBundle ||
-              checking ||
-              [
-                "downloading",
-                "ready",
-                "installing",
-                "installed",
-                "restarting",
-              ].includes(updates.phase)
-            }
+            disabled={!updates.native || checking}
             onClick={() => {
-              if (updates.manual) {
-                void invoke("open_mail_link", { url: releasePage }).catch(
-                  (error) =>
-                    toast.error(
-                      t("update.openReleasePageFailed", {
-                        value0: String(error),
-                      }),
-                    ),
-                );
-                return;
-              }
               updates.setOpen(true);
               void updates.checkNow();
             }}
@@ -495,29 +270,20 @@ export function UpdateSettings({
             <ButtonLabel
               reserve={[t("update.updates"), t("update.checkingUpdates")]}
             >
-              {updates.manual
-                ? t("update.openReleasePage")
-                : checking
-                  ? t("update.checkingUpdates")
-                  : t("update.updates")}
+              {checking ? t("update.checkingUpdates") : t("update.updates")}
             </ButtonLabel>
           </Button>
           <Button variant="ghost" asChild>
             <a
-              href="https://github.com/ansermail/anser"
+              href={repositoryUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(event) => {
                 if (!updates.native) return;
                 event.preventDefault();
-                void invoke("open_mail_link", {
-                  url: "https://github.com/ansermail/anser",
-                }).catch((error) =>
-                  toast.error(
-                    t("update.openProjectRepositoryFailed", {
-                      value0: String(error),
-                    }),
-                  ),
+                void updates.openExternal(
+                  repositoryUrl,
+                  "update.openProjectRepositoryFailed",
                 );
               }}
             >
@@ -548,34 +314,27 @@ export function UpdateDialog({
   updates: Updates;
   blocked: boolean;
 }) {
-  const locked = u.phase === "installing" || u.phase === "restarting";
-  const history =
-    u.update &&
-    u.history?.range === releaseRange(u.update.currentVersion, u.update.version)
-      ? u.history
-      : null;
+  const info = u.update;
+  const preferredUrl = info
+    ? info.isPortable
+      ? info.portableDownloadUrl || info.releaseUrl
+      : info.installerDownloadUrl || info.releaseUrl
+    : releasePage;
+  const downloadLabel = info?.isPortable
+    ? t("update.custom.downloadPortable")
+    : t("update.custom.downloadInstaller");
+  const upgradeHint = info?.isPortable
+    ? t("update.custom.portableHint")
+    : t("update.custom.installerHint");
+
   return (
-    <Dialog
-      open={u.open}
-      onOpenChange={(value) => {
-        if (!locked) u.setOpen(value);
-      }}
-    >
-      <DialogContent
-        className="flex max-h-[80vh] flex-col sm:max-w-2xl"
-        showCloseButton={!locked}
-        onEscapeKeyDown={(e) => {
-          if (locked) e.preventDefault();
-        }}
-        onInteractOutside={(e) => {
-          if (locked) e.preventDefault();
-        }}
-      >
+    <Dialog open={u.open} onOpenChange={(value) => u.setOpen(value)}>
+      <DialogContent className="flex max-h-[80vh] flex-col sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{t("update.center")}</DialogTitle>
           <DialogDescription>
-            {u.update
-              ? `${u.update.currentVersion} → ${u.update.version}${history?.phase === "ready" ? t("update.releases", { value0: history.releases.length }) : t("update.releaseHistory")}`
+            {info
+              ? `${info.currentVersion} → ${info.latestVersion}`
               : t("update.currentVersion", { value0: u.version || "—" })}
           </DialogDescription>
         </DialogHeader>
@@ -584,8 +343,13 @@ export function UpdateDialog({
           role="region"
           aria-label={t("update.history.title")}
         >
-          {u.update ? (
-            <UpdateHistory updates={u} />
+          {info ? (
+            <div className="flex flex-col gap-3">
+              <VersionNotes info={info} native={u.native} />
+              <Alert>
+                <AlertDescription>{upgradeHint}</AlertDescription>
+              </Alert>
+            </div>
           ) : (
             <p className="text-sm leading-relaxed">
               {u.phase === "checking"
@@ -596,13 +360,6 @@ export function UpdateDialog({
             </p>
           )}
         </div>
-        {u.preview && (
-          <Alert>
-            <AlertDescription>
-              {t("update.preview.installInstructions")}
-            </AlertDescription>
-          </Alert>
-        )}
         {u.error && (
           <Alert variant="destructive">
             <AlertDescription>{u.error}</AlertDescription>
@@ -615,73 +372,31 @@ export function UpdateDialog({
             </AlertDescription>
           </Alert>
         )}
-        {u.phase === "downloading" && (
-          <div className="flex flex-col gap-2" role="status">
-            <Progress
-              value={u.progress}
-              aria-label={t("update.downloadProgress")}
-            />
-            <p className="text-sm text-muted-foreground">
-              {u.progress === null
-                ? t("update.downloading")
-                : t("update.downloaded", { value0: u.progress })}
-            </p>
-          </div>
-        )}
-        {u.phase === "ready" && (
-          <p role="status" className="text-sm">
-            {t("update.download.ready")}
-          </p>
-        )}
-        {u.phase === "restarting" && (
-          <p role="status" className="text-sm">
-            {t("update.waitingCurrentMailOperations")}
-          </p>
-        )}
         <DialogFooter>
           <Button
             variant="outline"
             onClick={() =>
-              void invoke("open_mail_link", { url: releasePage }).catch(
-                (error) =>
-                  toast.error(
-                    t("update.openReleasePageFailed", {
-                      value0: String(error),
-                    }),
-                  ),
+              void u.openExternal(
+                info?.releaseUrl || releasePage,
+                "update.openReleasePageFailed",
               )
             }
-            disabled={!u.native || locked}
+            disabled={!u.native}
           >
             {t("update.openReleasePage")}
           </Button>
-          {u.update && u.phase === "available" && (
-            <Button disabled={u.preview} onClick={() => void u.download()}>
-              <Download data-icon="inline-start" />
-              {t("update.downloadUpdate")}
-            </Button>
-          )}
-          {u.phase === "ready" && (
+          {info && (
             <Button
-              disabled={blocked || u.preview}
-              onClick={() => void u.install()}
+              disabled={!u.native}
+              onClick={() =>
+                void u.openExternal(
+                  preferredUrl,
+                  "update.openReleasePageFailed",
+                )
+              }
             >
-              <RotateCw data-icon="inline-start" />
-              {t("update.installRestart")}
-            </Button>
-          )}
-          {u.phase === "installed" && (
-            <Button disabled={blocked} onClick={() => void u.restart()}>
-              {t("update.install.restartAgain")}
-            </Button>
-          )}
-          {locked && (
-            <Button disabled>
-              {t("update.progress")}
-              {u.phase === "installing"
-                ? t("update.install")
-                : t("update.restart")}
-              …
+              <Download data-icon="inline-start" />
+              {downloadLabel}
             </Button>
           )}
         </DialogFooter>

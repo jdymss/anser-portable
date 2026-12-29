@@ -18,5 +18,12 @@ fn main() {
         println!("cargo:rerun-if-changed=src/macos_print.m");
         println!("cargo:rerun-if-changed=src/plugins/macos_cookies.m");
     }
+    let build_number = std::env::var("ANSER_BUILD_NUMBER")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or_else(|| "0".to_string());
+    println!("cargo:rustc-env=ANSER_BUILD_NUMBER={build_number}");
+    println!("cargo:rerun-if-env-changed=ANSER_BUILD_NUMBER");
     tauri_build::build()
 }
