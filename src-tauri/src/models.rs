@@ -37,6 +37,9 @@ pub struct Account {
     /// Full https EWS endpoint (path included) for `protocol == "ews"`.
     #[serde(default)]
     pub ews_url: String,
+    /// Explicitly opt in to unauthenticated SMTP relay for trusted intranet servers.
+    #[serde(default)]
+    pub smtp_allow_no_auth: bool,
 }
 impl Account {
     pub fn same_connection(&self, other: &Self) -> bool {
@@ -55,6 +58,7 @@ impl Account {
             && self.auth == other.auth
             && self.oauth_client_id == other.oauth_client_id
             && self.ews_url == other.ews_url
+            && self.smtp_allow_no_auth == other.smtp_allow_no_auth
     }
     pub fn validate(&self) -> Result<()> {
         if self
@@ -613,6 +617,7 @@ mod tests {
             last_sync: None,
             error: None,
             ews_url: String::new(),
+            smtp_allow_no_auth: false,
         }
     }
 
@@ -697,6 +702,15 @@ mod tests {
         let mut b = a.clone();
         assert!(a.same_connection(&b));
         b.ews_url = "https://other.example.com/EWS/Exchange.asmx".into();
+        assert!(!a.same_connection(&b));
+    }
+
+    #[test]
+    fn smtp_allow_no_auth_defaults_false_and_tracks_connection_change() {
+        let a = account();
+        assert!(!a.smtp_allow_no_auth);
+        let mut b = a.clone();
+        b.smtp_allow_no_auth = true;
         assert!(!a.same_connection(&b));
     }
 }

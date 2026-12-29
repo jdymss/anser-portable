@@ -51,6 +51,7 @@ pub fn account() -> Account {
         last_sync: None,
         error: None,
         ews_url: String::new(),
+        smtp_allow_no_auth: false,
     }
 }
 pub fn is_eml(path: &Path) -> bool {

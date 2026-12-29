@@ -481,6 +481,18 @@ pub fn sync_inbox_session<T: std::io::Read + Write>(
     }))
     .unwrap_or_else(|_| Err("邮件协议库处理响应异常；已下载的本地存档已保留".into()))
 }
+fn is_smtp_auth_mechanism_error(text: &str) -> bool {
+    text.contains("No compatible authentication mechanism was found")
+}
+fn format_smtp_auth_error(text: &str) -> String {
+    if is_smtp_auth_mechanism_error(text) {
+        format!(
+            "SMTP 服务器未提供兼容的认证方式；为避免安全降级，已拒绝自动回退免认证。若为可信企业内网免认证中继，请在编辑账号中勾选「允许免认证 SMTP 中继（仅限可信内网）」后重试：{text}"
+        )
+    } else {
+        text.to_string()
+    }
+}
 fn smtp_hello_name() -> lettre::transport::smtp::extension::ClientId {
     use lettre::transport::smtp::extension::ClientId;
     ClientId::Domain("localhost".into())
@@ -575,10 +587,12 @@ fn smtp(a: &Account, s: &Secret) -> Result<SmtpTransport> {
     let mut builder = builder
         .hello_name(smtp_hello_name())
         .port(route.unwrap_or(a.smtp_port))
-        .timeout(Some(Duration::from_secs(45)))
-        .credentials(Credentials::new(user, pass));
-    if a.auth == "oauth" {
-        builder = builder.authentication(vec![Mechanism::Xoauth2]);
+        .timeout(Some(Duration::from_secs(45)));
+    if !(a.smtp_allow_no_auth && a.auth != "oauth") {
+        builder = builder.credentials(Credentials::new(user, pass));
+        if a.auth == "oauth" {
+            builder = builder.authentication(vec![Mechanism::Xoauth2]);
+        }
     }
     Ok(builder.build())
 }
@@ -714,9 +728,9 @@ pub fn test_with_progress(a: &Account, s: &Secret, progress: &impl Fn(&str)) -> 
         .test_connection()
         .map_err(|e| {
             let text = e.to_string();
-            if text.contains("No compatible authentication mechanism was found") {
+            if is_smtp_auth_mechanism_error(&text) {
                 format!(
-                    "收件成功，但 SMTP 服务器未提供兼容的认证方式（{}:{}）；为避免安全降级，已拒绝自动回退免认证。请检查 SMTP 端口、加密方式或账号认证设置：{text}",
+                    "收件成功，但 SMTP 服务器未提供兼容的认证方式（{}:{}）；为避免安全降级，已拒绝自动回退免认证。若为可信企业内网免认证中继，请勾选「允许免认证 SMTP 中继（仅限可信内网）」后重试：{text}",
                     a.smtp_host, a.smtp_port
                 )
             } else {
@@ -2750,21 +2764,15 @@ pub fn send(store: &Store, c: &Compose) -> Result<String> {
         |transport, message| {
             transport.send(message).map(|_| ()).map_err(|error| {
                 let text = error.to_string();
-                let status = if error.is_permanent() || error.is_transient() {
+                let status = if error.is_permanent()
+                    || error.is_transient()
+                    || is_smtp_auth_mechanism_error(&text)
+                {
                     "failed"
                 } else {
                     "uncertain"
                 };
-                if text.contains("No compatible authentication mechanism was found") {
-                    (
-                        "failed",
-                        format!(
-                            "SMTP 服务器未提供兼容的认证方式；为避免安全降级，已拒绝自动回退免认证。请检查 SMTP 端口、加密方式或账号认证设置：{text}"
-                        ),
-                    )
-                } else {
-                    (status, text)
-                }
+                (status, format_smtp_auth_error(&text))
             })
         },
     )
@@ -2934,12 +2942,16 @@ pub fn send_scheduled(
     };
     deliver_scheduled(store, scheduled, |envelope, raw| {
         transport.send_raw(envelope, raw).map(|_| ()).map_err(|e| {
-            let status = if e.is_permanent() || e.is_transient() {
+            let text = e.to_string();
+            let status = if e.is_permanent()
+                || e.is_transient()
+                || is_smtp_auth_mechanism_error(&text)
+            {
                 "failed"
             } else {
                 "uncertain"
             };
-            (status, e.to_string())
+            (status, format_smtp_auth_error(&text))
         })
     })
 }
@@ -11115,6 +11127,7 @@ mod saving_inventory_tests {
             last_sync: None,
             error: None,
             ews_url: String::new(),
+            smtp_allow_no_auth: false,
         };
         let secret = Secret {
             password: "test-password".into(),
@@ -11241,5 +11254,14 @@ mod saving_inventory_tests {
         account.enabled = true;
         account.protocol = "pop3".into();
         assert!(validate_existing_remote_folder(&account, &cached, "Projects", "删除").is_err());
+    }
+
+    #[test]
+    fn smtp_auth_mechanism_error_is_detected_and_explained() {
+        let raw = "internal client error: No compatible authentication mechanism was found";
+        assert!(is_smtp_auth_mechanism_error(raw));
+        let formatted = format_smtp_auth_error(raw);
+        assert!(formatted.contains("允许免认证 SMTP 中继"));
+        assert!(!is_smtp_auth_mechanism_error("connection timed out"));
     }
 }

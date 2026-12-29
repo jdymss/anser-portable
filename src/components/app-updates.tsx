@@ -51,6 +51,10 @@ type CustomUpdateInfo = {
 const repositoryUrl = "https://github.com/jdymss/anser-portable";
 const releasePage = "https://github.com/jdymss/anser-portable/releases";
 
+type ExternalLinkErrorKey =
+  | "update.openProjectRepositoryFailed"
+  | "update.openReleasePageFailed";
+
 type Phase = "idle" | "checking" | "available";
 
 export function useAppUpdate() {
@@ -117,12 +121,7 @@ export function useAppUpdate() {
   }, [checkNow, native, preview]);
 
   const openExternal = useCallback(
-    async (
-      rawUrl: string,
-      errorKey:
-        | "update.openProjectRepositoryFailed"
-        | "update.openReleasePageFailed",
-    ) => {
+    async (rawUrl: string, errorKey: ExternalLinkErrorKey) => {
       const url = externalUrl(rawUrl) || releasePage;
       if (!native) return;
       try {

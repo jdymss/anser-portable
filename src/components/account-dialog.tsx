@@ -43,6 +43,9 @@ import { MailProviderIcon } from "./mail-provider-icon";
 
 const icloudPasswordHelpUrl = "https://support.apple.com/102654";
 
+const smtpAuthMismatchPattern =
+  /No compatible authentication mechanism|未提供兼容的认证方式/i;
+
 export function AccountDialog({
   open,
   onOpenChange,
@@ -217,6 +220,7 @@ export function AccountDialog({
     !!smtpPassword ||
     reauthorize ||
     smtpUseIncoming ||
+    Boolean(account.smtpAllowNoAuth) !== Boolean(editing.smtpAllowNoAuth) ||
     (
       [
         "email",
@@ -621,6 +625,18 @@ export function AccountDialog({
                               {t("account.editor.incomingPasswordAppPassword")}
                             </Label>
                           )}
+                          <Label className="check-line">
+                            <Checkbox
+                              checked={account.smtpAllowNoAuth === true}
+                              onCheckedChange={(value) =>
+                                update({ smtpAllowNoAuth: value === true })
+                              }
+                            />
+                            {t("account.editor.smtpAllowNoAuth")}
+                          </Label>
+                          <small className="text-muted-foreground">
+                            {t("account.editor.smtpAllowNoAuthDesc")}
+                          </small>
                         </div>
                       ) : (
                         <div className="field">
@@ -723,6 +739,27 @@ export function AccountDialog({
                         将此服务器加入 SSL 忽略白名单
                       </Button>
                     )}
+                    {account.auth === "password" &&
+                      !account.smtpAllowNoAuth &&
+                      smtpAuthMismatchPattern.test(error) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="w-full"
+                          disabled={busy || !native || isDemo()}
+                          onClick={() => {
+                            update({ smtpAllowNoAuth: true });
+                            setError("");
+                            toast.success(
+                              t("account.editor.smtpAllowNoAuthQuickEnabled"),
+                            );
+                          }}
+                        >
+                          <ShieldCheck size={15} />
+                          {t("account.editor.smtpAllowNoAuthQuickEnable")}
+                        </Button>
+                      )}
                   </div>
                 )}
               </div>

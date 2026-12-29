@@ -15,6 +15,7 @@ export interface Account {
   auth: "password" | "oauth";
   oauthClientId: string;
   ewsUrl: string;
+  smtpAllowNoAuth?: boolean;
   enabled: boolean;
   saveLocally?: boolean;
   serverRetentionDays?: number | null;

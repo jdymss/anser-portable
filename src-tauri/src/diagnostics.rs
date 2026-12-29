@@ -492,6 +492,7 @@ mod tests {
             last_sync: None,
             error: Some("IMAP 登录失败：No Response: Login fail".into()),
             ews_url: String::new(),
+            smtp_allow_no_auth: false,
         };
         store.save_account(&account).unwrap();
         store

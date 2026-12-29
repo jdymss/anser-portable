@@ -483,6 +483,7 @@ pub(super) fn account() -> Account {
         last_sync: None,
         error: None,
         ews_url: String::new(),
+        smtp_allow_no_auth: false,
     }
 }
 /// EWS 账号夹具：ews_url 为唯一连接端点，incoming/smtp 字段仅展示占位。

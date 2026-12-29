@@ -1621,6 +1621,7 @@ impl Store {
             last_sync: None,
             error: None,
             ews_url: String::new(),
+            smtp_allow_no_auth: false,
         }
     }
     fn refresh_archive_metadata(&self) -> Result<()> {

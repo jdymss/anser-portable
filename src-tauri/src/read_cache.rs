@@ -444,6 +444,7 @@ mod tests {
             last_sync: None,
             error: None,
             ews_url: String::new(),
+            smtp_allow_no_auth: false,
         };
         let store = Store::new(root.to_path_buf()).unwrap();
         store.save_account(&account).unwrap();

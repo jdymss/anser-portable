@@ -19,7 +19,7 @@
    - 添加/编辑账号遇到明确证书错误（含 Windows 繁体 `憑證` 与 `-2146762487`）时，报错框下方显示「将此服务器加入 SSL 忽略白名单」按钮（已收紧正则避免协议/超时错误误触发）。
 3. **SMTP 不可用容错与安全策略**
    - `src-tauri/src/lib.rs` 中 `connect_account` / `edit_account`：只要收件服务器（IMAP/POP3）验证通过，即使 SMTP 无法连接也允许保存账号并正常收件与本地存档。
-   - **拒绝免认证降级**：`src-tauri/src/network.rs` 遇 `No compatible authentication mechanism was found` 时返回明确提示并拒绝自动回退免认证发信，防止认证被静默剥离。
+   - **拒绝静默降级 + 账号级显式开关**：`src-tauri/src/network.rs` 遇 `No compatible authentication mechanism was found` 时默认拒绝自动回退免认证发信（且定时/延迟发送路径明确记为 `failed`，不再误判为结果未确认）；针对按 IP 放行的可信企业内网 SMTP 中继，在编辑账号中提供默认关闭的显式开关「允许免认证 SMTP 中继（仅限可信内网）」（仍保留 TLS/STARTTLS 加密）。
 4. **本地废纸篓与发送记录删除/清空**
    - **本地废纸篓**（`src-tauri/src/archive_deletion.rs`、`src/App.tsx`）：支持「彻底删除」（批量工具栏 / 右键菜单 / 阅读栏）与「清空废纸篓」（标题栏）；均需二次确认，仅删除 `trashed = true` 记录并按引用计数回收未被引用的 `data/archive/<sha256>.eml`，不影响服务器远程邮件。
    - **发送记录**（`src-tauri/src/productivity.rs`、`src/components/outbox-panel.tsx`）：支持单条「删除」（操作列 / 详情弹窗）与「清空发送记录」（标题栏）；拦截发送中、待发计划及活跃副本上传，批量清空自动保留 `uncertain`（结果不明）记录，单条删除 `uncertain` 时给出防重发风险警告。
