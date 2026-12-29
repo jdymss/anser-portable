@@ -2296,7 +2296,9 @@ export default function App({
         setSelected("");
         setDetail(null);
       }
-      setMailTabs((current) => current.filter((tab) => !visibleIds.has(tab.id)));
+      setMailTabs((current) =>
+        current.filter((tab) => !visibleIds.has(tab.id)),
+      );
       if (useSingleView) setCompactPage("list");
       await refresh();
       toast.success(

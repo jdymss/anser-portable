@@ -53,11 +53,7 @@ mod tests {
         store.save_account(&b).unwrap();
         store.ingest(&b, "INBOX", "7:2", &raw(), false).unwrap();
         let mails = store.snapshot(&query()).unwrap().messages;
-        let mut first = mails
-            .iter()
-            .find(|m| m.account_id == a.id)
-            .unwrap()
-            .clone();
+        let mut first = mails.iter().find(|m| m.account_id == a.id).unwrap().clone();
         let err = store.delete_trashed_messages(&[first.id.clone()]);
         assert!(err.is_err());
         first.trashed = true;
