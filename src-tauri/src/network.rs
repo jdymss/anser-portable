@@ -2943,14 +2943,12 @@ pub fn send_scheduled(
     deliver_scheduled(store, scheduled, |envelope, raw| {
         transport.send_raw(envelope, raw).map(|_| ()).map_err(|e| {
             let text = e.to_string();
-            let status = if e.is_permanent()
-                || e.is_transient()
-                || is_smtp_auth_mechanism_error(&text)
-            {
-                "failed"
-            } else {
-                "uncertain"
-            };
+            let status =
+                if e.is_permanent() || e.is_transient() || is_smtp_auth_mechanism_error(&text) {
+                    "failed"
+                } else {
+                    "uncertain"
+                };
             (status, format_smtp_auth_error(&text))
         })
     })

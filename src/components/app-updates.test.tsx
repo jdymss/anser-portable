@@ -14,9 +14,6 @@ const mocks = vi.hoisted(() => ({
   native: vi.fn(() => true),
 }));
 
-vi.mock("@tauri-apps/api/app", () => ({
-  getVersion: async () => "0.1.63",
-}));
 vi.mock("@tauri-apps/api/core", () => ({
   isTauri: mocks.native,
   invoke: mocks.invoke,
@@ -51,6 +48,7 @@ afterEach(async () => {
 
 it("checks jdymss/anser-portable and opens the portable download link", async () => {
   mocks.invoke.mockImplementation(async (command: string) => {
+    if (command === "get_app_display_version") return "0.1.63-b19";
     if (command === "check_custom_update") {
       return {
         currentVersion: "0.1.63-b16",
@@ -79,6 +77,7 @@ it("checks jdymss/anser-portable and opens the portable download link", async ()
     'a[href="https://github.com/jdymss/anser-portable"]',
   );
   expect(repoLink).not.toBeNull();
+  expect(host.textContent).toContain("v0.1.63-b19");
 
   const checkButton = Array.from(host.querySelectorAll("button")).find((btn) =>
     btn.textContent?.includes("检查更新"),

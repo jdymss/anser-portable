@@ -42,6 +42,8 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Build frontend
+        env:
+          VITE_ANSER_BUILD_NUMBER: ${{ github.run_number }}
         run: pnpm exec tsc -b && pnpm exec vite build
 
       - name: Build Windows NSIS installer

@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 import { version as buildVersion } from "../../package.json";
-import { getVersion } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Download, RefreshCw, Github } from "lucide-react";
 import { toast } from "sonner";
@@ -51,6 +50,13 @@ type CustomUpdateInfo = {
 const repositoryUrl = "https://github.com/jdymss/anser-portable";
 const releasePage = "https://github.com/jdymss/anser-portable/releases";
 
+function initialDisplayVersion() {
+  const build = String(import.meta.env.VITE_ANSER_BUILD_NUMBER || "").trim();
+  return /^\d+$/.test(build) && Number(build) > 0
+    ? `${buildVersion}-b${build}`
+    : buildVersion;
+}
+
 type ExternalLinkErrorKey =
   | "update.openProjectRepositoryFailed"
   | "update.openReleasePageFailed";
@@ -59,7 +65,7 @@ type Phase = "idle" | "checking" | "available";
 
 export function useAppUpdate() {
   const [update, setUpdate] = useState<CustomUpdateInfo | null>(null);
-  const [version, setVersion] = useState(buildVersion);
+  const [version, setVersion] = useState(initialDisplayVersion);
   const [phase, setPhase] = useState<Phase>("idle");
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
@@ -98,9 +104,9 @@ export function useAppUpdate() {
     mounted.current = true;
     let active = true;
     if (native) {
-      void getVersion()
+      void invoke<string>("get_app_display_version")
         .then((v) => {
-          if (active && mounted.current) setVersion((cur) => cur || v);
+          if (active && mounted.current && v) setVersion(v);
         })
         .catch(() => {});
     }
