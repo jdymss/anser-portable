@@ -42,6 +42,45 @@ mod tests {
         assert_eq!(store.archive_deletion_preview("").unwrap().count, 1);
         assert!(archive::read_raw(&store.root, &archive::digest(&raw())).is_ok());
     }
+    #[test]
+    fn delete_trashed_messages_rejects_active_and_keeps_shared_archive() {
+        let (_temp, store, a) = seeded();
+        let b = Account {
+            id: "acc-2".into(),
+            email: "second@example.com".into(),
+            ..a.clone()
+        };
+        store.save_account(&b).unwrap();
+        store.ingest(&b, "INBOX", "7:2", &raw(), false).unwrap();
+        let mails = store.snapshot(&query()).unwrap().messages;
+        let mut first = mails
+            .iter()
+            .find(|m| m.account_id == a.id)
+            .unwrap()
+            .clone();
+        let err = store.delete_trashed_messages(&[first.id.clone()]);
+        assert!(err.is_err());
+        first.trashed = true;
+        store.update_mail(&first).unwrap();
+        let res = store.delete_trashed_messages(&[first.id.clone()]).unwrap();
+        assert_eq!(res.deleted, 1);
+        assert_eq!(res.freed_bytes, 0);
+        assert!(archive::read_raw(&store.root, &archive::digest(&raw())).is_ok());
+    }
+    #[test]
+    fn empty_local_trash_removes_unreferenced_archive_only() {
+        let (_temp, store, a) = seeded();
+        let mut mail = store.snapshot(&query()).unwrap().messages[0].clone();
+        let hash = archive::digest(&raw());
+        mail.trashed = true;
+        store.update_mail(&mail).unwrap();
+        let res = store.empty_local_trash().unwrap();
+        assert_eq!(res.deleted, 1);
+        assert_eq!(res.offline_removed, 1);
+        assert!(res.freed_bytes > 0);
+        assert!(archive::read_raw(&store.root, &hash).is_err());
+        assert_eq!(store.archive_deletion_preview(&a.id).unwrap().count, 0);
+    }
 
     #[test]
     fn remove_account_can_delete_reviewed_archives_without_touching_shared_files() {
@@ -741,6 +780,194 @@ impl Store {
         Ok(DeletionResult {
             deleted: mails.len(),
             offline_removed,
+            freed_bytes: if cleanup.is_ok() && tier_cleanup.is_ok() {
+                bytes
+            } else {
+                0
+            },
+            cleanup_pending: cleanup.is_err() || tier_cleanup.is_err(),
+        })
+    }
+    /// Permanently delete selected messages that are already in local trash.
+    /// Never modifies remote mail on the IMAP server and preserves shared MIME
+    /// archives still referenced by any other saved message.
+    pub fn delete_trashed_messages(&self, ids: &[String]) -> Result<DeletionResult> {
+        let mut unique = Vec::new();
+        for id in ids {
+            let trimmed = id.trim();
+            if !trimmed.is_empty() && !unique.iter().any(|existing: &String| existing == trimmed) {
+                unique.push(trimmed.to_string());
+            }
+        }
+        if unique.is_empty() {
+            return Err("请先选择要删除的本地废纸篓邮件".into());
+        }
+        self.delete_trashed_inner(Some(&unique))
+    }
+    /// Permanently empty all messages currently in local trash.
+    /// Never modifies remote mail on the IMAP server and preserves shared MIME
+    /// archives still referenced by any other saved message.
+    pub fn empty_local_trash(&self) -> Result<DeletionResult> {
+        self.delete_trashed_inner(None)
+    }
+    fn delete_trashed_inner(&self, selected: Option<&[String]>) -> Result<DeletionResult> {
+        let _archive = self.archive_gate.write().map_err(err)?;
+        self.recover_archive_deletion()?;
+        let tier_reader = crate::archive_tier::Reader::load(&self.root)?;
+        let mut db = self.db()?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let mails: Vec<(String, String)> = match selected {
+            Some(ids) => {
+                let mut rows = Vec::with_capacity(ids.len());
+                for id in ids {
+                    let row: Option<(String, bool)> = tx
+                        .query_row(
+                            "SELECT hash, COALESCE(json_extract(data,'$.trashed'),0)!=0 FROM messages WHERE id=?1",
+                            [id],
+                            |r| Ok((r.get(0)?, r.get(1)?)),
+                        )
+                        .ok();
+                    let Some((hash, trashed)) = row else {
+                        return Err("所选邮件不存在或已被删除，请刷新后重试".into());
+                    };
+                    if !trashed {
+                        return Err("所选邮件不在本地废纸篓中，已取消删除".into());
+                    }
+                    rows.push((id.clone(), hash));
+                }
+                rows
+            }
+            None => {
+                let mut query = tx
+                    .prepare(
+                        "SELECT id, hash FROM messages WHERE COALESCE(json_extract(data,'$.trashed'),0)!=0",
+                    )
+                    .map_err(err)?;
+                let rows = query
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+                    .map_err(err)?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(err)?;
+                rows
+            }
+        };
+        if mails.is_empty() {
+            return Ok(DeletionResult {
+                deleted: 0,
+                offline_removed: 0,
+                freed_bytes: 0,
+                cleanup_pending: false,
+            });
+        }
+        let mut hashes = std::collections::BTreeSet::new();
+        for (id, hash) in &mails {
+            if !hash.is_empty() && !valid_hash(hash) {
+                return Err("存档标识无效，请先校验存档".into());
+            }
+            if !hash.is_empty() {
+                hashes.insert(hash.clone());
+            }
+            crate::rule_runs::cancel_mail_in(&tx, id)?;
+            tx.execute(
+                "UPDATE archive_jobs SET status='cancelled',revision=revision+1,error='本地废纸篓已清理' WHERE mail_id=?1 AND status NOT IN ('completed','cancelled')",
+                [id],
+            )
+            .map_err(err)?;
+            tx.execute(
+                "DELETE FROM server_operations WHERE json_extract(data,'$.mailId')=?1",
+                [id],
+            )
+            .map_err(err)?;
+            tx.execute(
+                "DELETE FROM directory_operations WHERE json_extract(data,'$.mailId')=?1 AND status NOT IN ('completed','cancelled')",
+                [id],
+            )
+            .map_err(err)?;
+            tx.execute("DELETE FROM notification_targets WHERE mail_id=?1", [id])
+                .map_err(err)?;
+            tx.execute("DELETE FROM sources WHERE mail_id=?1", [id])
+                .map_err(err)?;
+            tx.execute("DELETE FROM messages WHERE id=?1", [id])
+                .map_err(err)?;
+        }
+        let tier_stage = if hashes.iter().any(|hash| tier_reader.entry(hash).is_some()) {
+            Some(tier_reader.stage_root()?)
+        } else {
+            None
+        };
+        let stage = crate::archive_location::physical_root(&self.root)?
+            .join(".archive-deletion")
+            .join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir_all(&stage).map_err(err)?;
+        let deleted = mails.len();
+        let result = (|| -> Result<u64> {
+            let mut bytes = 0u64;
+            for hash in hashes {
+                let used: bool = tx
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE hash=?1 AND COALESCE(json_extract(data,'$.savedLocally'),1)=1)",
+                        [&hash],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                if used {
+                    continue;
+                }
+                let from = crate::archive_location::physical_root(&self.root)?
+                    .join("archive")
+                    .join(format!("{hash}.eml"));
+                match fs::symlink_metadata(&from) {
+                    Ok(metadata) if metadata.is_file() => {
+                        fs::rename(&from, stage.join(format!("{hash}.eml"))).map_err(err)?;
+                        bytes += metadata.len();
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Ok(_) => return Err("存档路径不是普通文件，已取消删除".into()),
+                    Err(e) => return Err(err(e)),
+                }
+                if let Some(stage) = &tier_stage {
+                    if tier_reader.entry(&hash).is_some() {
+                        bytes += tier_reader.stage_deletion(&hash, stage)?;
+                    }
+                }
+                tx.execute("DELETE FROM archive_tier WHERE hash=?1", [&hash])
+                    .map_err(err)?;
+                tx.execute("DELETE FROM archive_tier_restored WHERE hash=?1", [&hash])
+                    .map_err(err)?;
+            }
+            let log_text = if selected.is_some() {
+                format!("彻底删除本地废纸篓邮件 {deleted} 封")
+            } else {
+                format!("清空本地废纸篓：{deleted} 封")
+            };
+            tx.execute(
+                "INSERT INTO logs(time,message) VALUES(?1,?2)",
+                params![
+                    chrono::Local::now().format("%m-%d %H:%M").to_string(),
+                    log_text
+                ],
+            )
+            .map_err(err)?;
+            tx.commit().map_err(err)?;
+            Ok(bytes)
+        })();
+        let cleanup = self.recover_archive_deletion();
+        let tier_cleanup = crate::archive_tier::recover_deletions(self);
+        let bytes = result.map_err(|error| {
+            let mut message = error;
+            if let Err(cleanup_error) = &cleanup {
+                message = format!("{message}；存档清理待完成：{cleanup_error}");
+            }
+            if let Err(cleanup_error) = &tier_cleanup {
+                message = format!("{message}；附加存档清理待完成：{cleanup_error}");
+            }
+            message
+        })?;
+        Ok(DeletionResult {
+            deleted,
+            offline_removed: deleted,
             freed_bytes: if cleanup.is_ok() && tier_cleanup.is_ok() {
                 bytes
             } else {

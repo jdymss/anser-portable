@@ -469,6 +469,7 @@ export default function App({
     [workSeed, setWorkSeed] = useState<WorkItem>(),
     [drafts, setDrafts] = useState<Compose[]>([]),
     [clearingDrafts, setClearingDrafts] = useState(false),
+    [emptyingTrash, setEmptyingTrash] = useState(false),
     [syncing, setSyncing] = useState(false),
     [syncEmail, setSyncEmail] = useState(""),
     [loading, setLoading] = useState(true),
@@ -518,7 +519,8 @@ export default function App({
       return true;
     }
   });
-  const useSingleView = singlePane || hideReadingPane;
+  const useSingleView =
+    singlePane || (hideReadingPane && data.accounts.length > 0);
   const singleView = useSingleView
     ? (compactPage ?? (selected ? "reader" : "list"))
     : undefined;
@@ -2233,6 +2235,77 @@ export default function App({
     } finally {
       clearingDraftsNow.current = false;
       setClearingDrafts(false);
+    }
+  }
+  async function deleteTrashed(ids: string[]) {
+    if (!ids.length || emptyingTrash) return;
+    if (
+      !(await askConfirmation({
+        title: t("archive.confirmDeleteTrashedTitle"),
+        description: t("archive.confirmDeleteTrashedDescription", {
+          value0: ids.length,
+        }),
+        action: t("archive.deletePermanently"),
+        destructive: true,
+      }))
+    )
+      return;
+    setEmptyingTrash(true);
+    try {
+      const result = await call<{ deleted: number }>(
+        "delete_trashed_messages",
+        { ids },
+      );
+      const removed = new Set(ids);
+      setChecked((current) => current.filter((id) => !removed.has(id)));
+      if (selected && removed.has(selected)) {
+        setSelected("");
+        setDetail(null);
+        if (useSingleView) setCompactPage("list");
+      }
+      setMailTabs((current) => current.filter((tab) => !removed.has(tab.id)));
+      await refresh();
+      toast.success(
+        t("archive.deletedTrashedCount", { value0: result.deleted }),
+      );
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setEmptyingTrash(false);
+    }
+  }
+  async function emptyTrash() {
+    if (emptyingTrash || !data.matched) return;
+    if (
+      !(await askConfirmation({
+        title: t("archive.confirmEmptyTrashTitle"),
+        description: t("archive.confirmEmptyTrashDescription", {
+          value0: data.matched,
+        }),
+        action: t("archive.emptyLocalTrash"),
+        destructive: true,
+      }))
+    )
+      return;
+    setEmptyingTrash(true);
+    try {
+      const result = await call<{ deleted: number }>("empty_local_trash");
+      const visibleIds = new Set(data.messages.map((m) => m.id));
+      setChecked([]);
+      if (selected && visibleIds.has(selected)) {
+        setSelected("");
+        setDetail(null);
+      }
+      setMailTabs((current) => current.filter((tab) => !visibleIds.has(tab.id)));
+      if (useSingleView) setCompactPage("list");
+      await refresh();
+      toast.success(
+        t("archive.emptiedLocalTrashCount", { value0: result.deleted }),
+      );
+    } catch (e) {
+      toast.error(String(e));
+    } finally {
+      setEmptyingTrash(false);
     }
   }
   async function queueArchives(ids: string[], conversations = false) {
@@ -4464,7 +4537,7 @@ export default function App({
                         </span>
                       </span>
                     </div>
-                    {!singlePane && (
+                    {!singlePane && data.accounts.length > 0 && (
                       <Button
                         variant="ghost"
                         size="icon-sm"
@@ -4517,6 +4590,20 @@ export default function App({
                         onClick={() => setCompactPage("reader")}
                       >
                         <ArrowRight />
+                      </Button>
+                    )}
+                    {query.view === "trash" && data.matched > 0 && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 border-destructive/40 px-2 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        disabled={emptyingTrash}
+                        onClick={() => void emptyTrash()}
+                      >
+                        <Trash2 size={13} />
+                        {emptyingTrash
+                          ? t("archive.emptying")
+                          : t("archive.emptyLocalTrash")}
                       </Button>
                     )}
                     <Button
@@ -4823,6 +4910,19 @@ export default function App({
                       >
                         {query.view === "trash" ? <Undo2 /> : <Trash2 />}
                       </Button>
+                      {query.view === "trash" && (
+                        <Button
+                          variant="ghost"
+                          size="icon-xs"
+                          className="text-destructive hover:text-destructive"
+                          disabled={emptyingTrash}
+                          title={t("archive.deletePermanently")}
+                          aria-label={t("archive.deletePermanently")}
+                          onClick={() => void deleteTrashed(checked)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="icon-xs"
@@ -5062,6 +5162,15 @@ export default function App({
                                 ? t("archive.restoreLocalMessage")
                                 : t("mail.folder.moveLocalTrash")}
                             </ContextMenuItem>
+                            {m.trashed && (
+                              <ContextMenuItem
+                                variant="destructive"
+                                onSelect={() => void deleteTrashed([m.id])}
+                              >
+                                <Trash2 />
+                                {t("archive.deletePermanently")}
+                              </ContextMenuItem>
+                            )}
                             <ContextMenuSeparator />
                             <ContextMenuItem onSelect={() => compose(m)}>
                               <Reply />
@@ -5339,6 +5448,21 @@ export default function App({
                                 <Trash2 size={17} />
                               )}
                             </Button>
+                            {activeMail.trashed && (
+                              <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                className="text-destructive hover:text-destructive"
+                                disabled={emptyingTrash}
+                                title={t("archive.deletePermanently")}
+                                aria-label={t("archive.deletePermanently")}
+                                onClick={() =>
+                                  void deleteTrashed([activeMail.id])
+                                }
+                              >
+                                <Trash2 size={17} />
+                              </Button>
+                            )}
                           </div>
                           <div className="reader-actions">
                             <div className="reader-reply-group">

@@ -868,6 +868,22 @@ async fn archive_outbox(state: tauri::State<'_, AppState>, id: String) -> Result
         .map_err(err)?
 }
 #[tauri::command]
+async fn delete_outbox_record(state: tauri::State<'_, AppState>, id: String) -> Result<()> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || store.delete_outbox_record(&id))
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
+async fn clear_outbox_history(
+    state: tauri::State<'_, AppState>,
+) -> Result<productivity::ClearOutboxResult> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || store.clear_outbox_history())
+        .await
+        .map_err(err)?
+}
+#[tauri::command]
 fn get_preferences(state: tauri::State<AppState>) -> Result<Preferences> {
     state.store.preferences()
 }
@@ -1993,6 +2009,35 @@ async fn delete_local_archives(
             expected_count,
             &expected_token,
         )?;
+        let _ = app.emit("mail-updated", ());
+        Ok(result)
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
+async fn delete_trashed_messages(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+    ids: Vec<String>,
+) -> Result<archive_deletion::DeletionResult> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = store.delete_trashed_messages(&ids)?;
+        let _ = app.emit("mail-updated", ());
+        Ok(result)
+    })
+    .await
+    .map_err(err)?
+}
+#[tauri::command]
+async fn empty_local_trash(
+    state: tauri::State<'_, AppState>,
+    app: tauri::AppHandle,
+) -> Result<archive_deletion::DeletionResult> {
+    let store = state.store.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let result = store.empty_local_trash()?;
         let _ = app.emit("mail-updated", ());
         Ok(result)
     })
@@ -3157,6 +3202,8 @@ pub fn run() {
             sent_upload_action,
             retry_outbox,
             archive_outbox,
+            delete_outbox_record,
+            clear_outbox_history,
             translation::set_ai_enabled,
             translation::get_translation_models,
             translation::get_translation_settings,
@@ -3237,6 +3284,8 @@ pub fn run() {
             backup_archive,
             archive_deletion_preview,
             delete_local_archives,
+            delete_trashed_messages,
+            empty_local_trash,
             restore_archive,
             open_data_folder,
             diagnostic_log_status,

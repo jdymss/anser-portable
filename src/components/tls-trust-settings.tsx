@@ -340,8 +340,8 @@ export function TlsTrustSettings() {
         {portable?.portable && (
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
             <span className="font-medium">便携模式安全提示：</span>
-            为支持整包拷贝迁移，凭据库主密钥 <code>.vault.key</code> 与加密库{" "}
-            <code>credentials.vault</code> 同时保存在 <code>data/</code>{" "}
+            为支持整包拷贝迁移，凭据库主密钥 <code>.vault.key</code> 与加密库
+            <code>credentials.vault</code> 同时保存在 <code>data/</code>
             目录内。请妥善保管整个便携目录，<strong>切勿</strong>
             将其直接上传到公开网盘、共享文件夹或代码仓库。
           </div>
@@ -422,7 +422,7 @@ export function TlsTrustSettings() {
             <div className="space-y-2 rounded-md bg-muted/50 p-3 text-xs">
               <div>
                 <span className="font-medium">目标：</span>
-                {probeResult.host}:{probeResult.port}（{probeResult.byteLen}{" "}
+                {probeResult.host}:{probeResult.port}（{probeResult.byteLen}
                 字节）
               </div>
               <div className="break-all font-mono">
