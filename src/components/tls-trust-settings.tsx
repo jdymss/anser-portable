@@ -368,7 +368,9 @@ export function TlsTrustSettings() {
               setBusy(true);
               void call<number>("sync_readable_emails_now")
                 .then((count) =>
-                  toast.success(`已补全 ${count} 封中文可读邮件副本（不影响底层数据）`),
+                  toast.success(
+                    `已补全 ${count} 封中文可读邮件副本（不影响底层数据）`,
+                  ),
                 )
                 .catch((e) => toast.error(`补全失败：${String(e)}`))
                 .finally(() => setBusy(false));
@@ -399,7 +401,9 @@ export function TlsTrustSettings() {
               value={probeMode}
               onValueChange={setProbeMode}
             >
-              <SelectOption value="tls">直接 SSL/TLS (993/995/465)</SelectOption>
+              <SelectOption value="tls">
+                直接 SSL/TLS (993/995/465)
+              </SelectOption>
               <SelectOption value="imap_starttls">
                 IMAP STARTTLS (143)
               </SelectOption>
@@ -441,7 +445,9 @@ export function TlsTrustSettings() {
                   disabled={busy}
                   onClick={() => void handleTrustProbe()}
                 >
-                  {probeResult.trusted ? "重新固定信任此证书" : "信任此证书（推荐）"}
+                  {probeResult.trusted
+                    ? "重新固定信任此证书"
+                    : "信任此证书（推荐）"}
                 </Button>
                 <Button
                   size="sm"
@@ -581,9 +587,13 @@ export function TlsTrustSettings() {
                       )}
                     </div>
                     <div className="text-[11px] text-muted-foreground">
-                      {item.ignoreInvalidCert ? "忽略无效/自签名证书" : "校验有效性"}
+                      {item.ignoreInvalidCert
+                        ? "忽略无效/自签名证书"
+                        : "校验有效性"}
                       {" · "}
-                      {item.ignoreHostnameMismatch ? "忽略域名不匹配" : "校验域名"}
+                      {item.ignoreHostnameMismatch
+                        ? "忽略域名不匹配"
+                        : "校验域名"}
                     </div>
                   </div>
                   <Button

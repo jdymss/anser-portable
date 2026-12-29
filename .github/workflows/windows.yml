@@ -28,7 +28,7 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm format:check || (pnpm exec prettier --write src/components/tls-trust-settings.tsx && git diff src/components/tls-trust-settings.tsx)
+      - run: pnpm format:check
       - run: pnpm test:ci
       - run: pnpm test:desktop
   native:
