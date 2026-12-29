@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { ShieldCheck, Trash2, Upload, Search, FolderOpen, RefreshCw } from "lucide-react";
+import {
+  ShieldCheck,
+  Trash2,
+  Upload,
+  Search,
+  FolderOpen,
+  RefreshCw,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -117,11 +124,14 @@ export function TlsTrustSettings() {
     setBusy(true);
     setProbeResult(null);
     try {
-      const info = await call<CertificateProbeInfo>("probe_server_certificate", {
-        host,
-        port,
-        mode: probeMode,
-      });
+      const info = await call<CertificateProbeInfo>(
+        "probe_server_certificate",
+        {
+          host,
+          port,
+          mode: probeMode,
+        },
+      );
       setProbeResult(info);
       toast.success("已成功读取远端服务器证书");
     } catch (error) {
@@ -315,7 +325,9 @@ export function TlsTrustSettings() {
           {portable && (
             <span className="mt-1 block text-xs text-muted-foreground">
               当前运行模式：
-              {portable.portable ? "绿色便携模式（数据随程序目录保存）" : "标准安装模式"}
+              {portable.portable
+                ? "绿色便携模式（数据随程序目录保存）"
+                : "标准安装模式"}
               {" · "}存档路径：{portable.archiveDir}
             </span>
           )}
@@ -326,8 +338,9 @@ export function TlsTrustSettings() {
           <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
             <span className="font-medium">便携模式安全提示：</span>
             为支持整包拷贝迁移，凭据库主密钥 <code>.vault.key</code> 与加密库{" "}
-            <code>credentials.vault</code> 同时保存在 <code>data/</code> 目录内。
-            请妥善保管整个便携目录，<strong>切勿</strong>将其直接上传到公开网盘、共享文件夹或代码仓库。
+            <code>credentials.vault</code> 同时保存在 <code>data/</code>{" "}
+            目录内。请妥善保管整个便携目录，<strong>切勿</strong>
+            将其直接上传到公开网盘、共享文件夹或代码仓库。
           </div>
         )}
         <div className="flex flex-wrap gap-2">
@@ -481,7 +494,9 @@ export function TlsTrustSettings() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => void handleRemoveTrusted(item.host, item.port)}
+                    onClick={() =>
+                      void handleRemoveTrusted(item.host, item.port)
+                    }
                   >
                     <Trash2 className="size-4" />
                   </Button>
@@ -566,7 +581,9 @@ export function TlsTrustSettings() {
                     size="sm"
                     variant="ghost"
                     disabled={busy}
-                    onClick={() => void handleRemoveWhitelist(item.host, item.port)}
+                    onClick={() =>
+                      void handleRemoveWhitelist(item.host, item.port)
+                    }
                   >
                     <Trash2 className="size-4" />
                   </Button>

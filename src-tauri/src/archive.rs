@@ -249,8 +249,8 @@ pub fn decode_rfc2047_lenient(input: &str) -> String {
     let flush = |charset: &mut Option<String>, buf: &mut Vec<u8>, out: &mut String| {
         if let Some(cs) = charset.take() {
             if !buf.is_empty() {
-                let enc = encoding_rs::Encoding::for_label(cs.as_bytes())
-                    .unwrap_or(encoding_rs::UTF_8);
+                let enc =
+                    encoding_rs::Encoding::for_label(cs.as_bytes()).unwrap_or(encoding_rs::UTF_8);
                 let (decoded, _, _) = enc.decode(buf);
                 out.push_str(&decoded);
                 buf.clear();
@@ -334,7 +334,11 @@ pub fn decode_rfc2047_lenient(input: &str) -> String {
                                     let cs_lower = charset.trim().to_ascii_lowercase();
                                     if !chunk.is_empty() {
                                         if pending_charset.as_deref() != Some(cs_lower.as_str()) {
-                                            flush(&mut pending_charset, &mut pending_bytes, &mut out);
+                                            flush(
+                                                &mut pending_charset,
+                                                &mut pending_bytes,
+                                                &mut out,
+                                            );
                                             pending_charset = Some(cs_lower);
                                         }
                                         pending_bytes.extend_from_slice(&chunk);

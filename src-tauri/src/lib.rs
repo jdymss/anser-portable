@@ -2136,9 +2136,7 @@ fn ensure_usable_main_window_size(window: &tauri::WebviewWindow) {
         let logical_w = size.width as f64 / scale;
         let logical_h = size.height as f64 / scale;
         if logical_w < 680.0 || logical_h < 500.0 {
-            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
-                1380.0, 900.0,
-            )));
+            let _ = window.set_size(tauri::Size::Logical(tauri::LogicalSize::new(1380.0, 900.0)));
             let _ = window.center();
         }
     }
