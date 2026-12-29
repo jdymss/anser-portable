@@ -328,4 +328,145 @@ impl Store {
             .map_err(err)?;
         Ok(())
     }
+    /// Delete one finished send-history record. Refuses active or scheduled
+    /// sends and active sent-copy uploads so in-flight work is never dropped.
+    pub fn delete_outbox_record(&self, id: &str) -> Result<()> {
+        let mut db = self.db()?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let status: Option<String> = tx
+            .query_row("SELECT status FROM outbox WHERE id=?1", [id], |r| r.get(0))
+            .ok();
+        let Some(status) = status else {
+            return Err("该发送记录不存在或已被删除".into());
+        };
+        if matches!(
+            status.as_str(),
+            "sending" | "scheduled" | "overdue" | "paused"
+        ) {
+            return Err("发送中或待发计划不能直接删除，请先取消计划或等待结束".into());
+        }
+        let upload_active: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sent_uploads WHERE id=?1 AND status NOT IN ('completed','blocked'))",
+                [id],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if upload_active {
+            return Err("该记录仍有进行中或待核对的已发送副本上传，暂不能删除".into());
+        }
+        tx.execute("DELETE FROM sent_uploads WHERE id=?1", [id])
+            .map_err(err)?;
+        tx.execute("DELETE FROM outbox WHERE id=?1", [id])
+            .map_err(err)?;
+        tx.execute(
+            "INSERT INTO logs(time,message) VALUES(?1,?2)",
+            params![
+                chrono::Local::now().format("%m-%d %H:%M").to_string(),
+                format!("删除发送记录（状态：{status}）")
+            ],
+        )
+        .map_err(err)?;
+        tx.commit().map_err(err)?;
+        Ok(())
+    }
+    /// Clear finished send-history records (`sent`, `failed`, `cancelled`) that
+    /// have no active sent-copy upload. Preserves `sending`, `scheduled`,
+    /// `overdue`, `paused`, and `uncertain` records for duplicate protection.
+    pub fn clear_outbox_history(&self) -> Result<ClearOutboxResult> {
+        let mut db = self.db()?;
+        let tx = db
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(err)?;
+        let total: u64 = tx
+            .query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))
+            .map_err(err)?;
+        tx.execute(
+            "DELETE FROM sent_uploads WHERE id IN (
+                SELECT id FROM outbox
+                WHERE status IN ('sent','failed','cancelled')
+            ) AND status IN ('completed','blocked')",
+            [],
+        )
+        .map_err(err)?;
+        let deleted = tx
+            .execute(
+                "DELETE FROM outbox
+                 WHERE status IN ('sent','failed','cancelled')
+                   AND NOT EXISTS(
+                       SELECT 1 FROM sent_uploads u
+                       WHERE u.id=outbox.id
+                         AND u.status NOT IN ('completed','blocked')
+                   )",
+                [],
+            )
+            .map_err(err)? as u64;
+        let kept = total.saturating_sub(deleted);
+        if deleted > 0 {
+            tx.execute(
+                "INSERT INTO logs(time,message) VALUES(?1,?2)",
+                params![
+                    chrono::Local::now().format("%m-%d %H:%M").to_string(),
+                    format!("清空发送记录：清理 {deleted} 条，保留 {kept} 条")
+                ],
+            )
+            .map_err(err)?;
+        }
+        tx.commit().map_err(err)?;
+        Ok(ClearOutboxResult { deleted, kept })
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClearOutboxResult {
+    pub deleted: u64,
+    pub kept: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seed_outbox(store: &Store, id: &str, status: &str) {
+        store
+            .db()
+            .unwrap()
+            .execute(
+                "INSERT INTO outbox(id,status,data,raw,error,updated_at,scheduled_at,raw_hash,send_kind)
+                 VALUES(?1,?2,'{}',X'','' ,'2026-12-29T00:00:00Z','','','immediate')",
+                params![id, status],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn delete_and_clear_outbox_protect_active_and_uncertain_records() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().into()).unwrap();
+        seed_outbox(&store, "o-sending", "sending");
+        seed_outbox(&store, "o-scheduled", "scheduled");
+        seed_outbox(&store, "o-uncertain", "uncertain");
+        seed_outbox(&store, "o-sent", "sent");
+        seed_outbox(&store, "o-failed", "failed");
+        seed_outbox(&store, "o-cancelled", "cancelled");
+
+        assert!(store.delete_outbox_record("o-sending").is_err());
+        assert!(store.delete_outbox_record("o-scheduled").is_err());
+
+        let cleared = store.clear_outbox_history().unwrap();
+        assert_eq!(cleared.deleted, 3);
+        assert_eq!(cleared.kept, 3);
+
+        // Uncertain can still be explicitly removed one-by-one after user warning.
+        store.delete_outbox_record("o-uncertain").unwrap();
+        let remaining: u64 = store
+            .db()
+            .unwrap()
+            .query_row("SELECT COUNT(*) FROM outbox", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remaining, 2);
+    }
 }

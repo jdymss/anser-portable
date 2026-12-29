@@ -230,7 +230,8 @@ fn ensure_master_key(service: &str) -> Result<[u8; KEY_LEN]> {
             opts.mode(0o600);
         }
         let mut file = opts.open(&path).map_err(|_| CREATE_FAILED)?;
-        file.write_all(content.as_bytes()).map_err(|_| CREATE_FAILED)?;
+        file.write_all(content.as_bytes())
+            .map_err(|_| CREATE_FAILED)?;
         file.sync_all().map_err(|_| CREATE_FAILED)?;
         return Ok(key);
     }

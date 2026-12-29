@@ -4,7 +4,10 @@
 //! 1. 所有信任规则与忽略规则均严格限定在 `host:port` 精确作用域，绝不全局关闭 TLS/SSL 校验。
 //! 2. 优先支持按证书 SHA-256 指纹固定信任（Pinning）；若远端证书被更换，将拒绝连接并提示告警。
 //! 3. 支持导入自定义根证书（PEM），以及为内网/测试服务器显式加入忽略 SSL 错误白名单。
-use crate::{archive, models::{err, Result}};
+use crate::{
+    archive,
+    models::{err, Result},
+};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use native_tls::{Certificate as NativeCert, TlsConnector, TlsStream};
 use serde::{Deserialize, Serialize};
@@ -95,7 +98,10 @@ fn normalize_host(host: &str) -> Result<String> {
     if trimmed.is_empty() {
         return Err("服务器地址不能为空".into());
     }
-    if trimmed.contains('/') || trimmed.contains(' ') || trimmed.contains(':') && !trimmed.starts_with('[') {
+    if trimmed.contains('/')
+        || trimmed.contains(' ')
+        || trimmed.contains(':') && !trimmed.starts_with('[')
+    {
         return Err("请输入纯域名或 IP（不要包含协议头或端口号）".into());
     }
     Ok(trimmed)
@@ -151,7 +157,10 @@ fn load_from_disk(path: &Path) -> TlsTrustStore {
         Ok(bytes) => bytes,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return TlsTrustStore::default(),
         Err(e) => {
-            eprintln!("[tls_trust] 读取证书信任配置失败（{}）：{e}", path.display());
+            eprintln!(
+                "[tls_trust] 读取证书信任配置失败（{}）：{e}",
+                path.display()
+            );
             return TlsTrustStore::default();
         }
     };
@@ -191,10 +200,7 @@ pub fn initialize(root: &Path) {
 }
 
 pub fn snapshot() -> TlsTrustStore {
-    cache()
-        .read()
-        .map(|g| g.clone())
-        .unwrap_or_default()
+    cache().read().map(|g| g.clone()).unwrap_or_default()
 }
 
 fn matching_ignored(store: &TlsTrustStore, host: &str, port: u16) -> Option<IgnoredHost> {
@@ -367,7 +373,10 @@ pub fn is_smtp_host_relaxed(host: &str, port: u16) -> (bool, bool) {
         return (false, false);
     }
     if let Some(ignored) = matching_ignored(&store, host, port) {
-        return (ignored.ignore_invalid_cert, ignored.ignore_hostname_mismatch);
+        return (
+            ignored.ignore_invalid_cert,
+            ignored.ignore_hostname_mismatch,
+        );
     }
     (false, false)
 }
@@ -529,7 +538,9 @@ pub fn probe_server_certificate(
     let store = snapshot();
     let hex = hex_fingerprint(&der);
     let trusted = store.trusted_certs.iter().any(|c| {
-        c.host == host && c.port == port && normalize_fingerprint(&c.sha256).ok().as_deref() == Some(hex.as_str())
+        c.host == host
+            && c.port == port
+            && normalize_fingerprint(&c.sha256).ok().as_deref() == Some(hex.as_str())
     });
     let whitelisted = store
         .ignored_hosts
@@ -564,11 +575,12 @@ pub fn trust_server_certificate(
         .join(":");
     let pem = pem.unwrap_or_default().trim().to_string();
     if !pem.is_empty() {
-        NativeCert::from_pem(pem.as_bytes())
-            .map_err(|e| format!("PEM 证书格式无效：{e}"))?;
+        NativeCert::from_pem(pem.as_bytes()).map_err(|e| format!("PEM 证书格式无效：{e}"))?;
     }
     let mut guard = cache().write().map_err(err)?;
-    guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
+    guard
+        .trusted_certs
+        .retain(|c| !(c.host == host && c.port == port));
     guard.trusted_certs.push(TrustedCertificate {
         host,
         port,
@@ -585,7 +597,9 @@ pub fn trust_server_certificate(
 pub fn remove_trusted_certificate(host: String, port: u16) -> Result<TlsTrustStore> {
     let host = normalize_host(&host)?;
     let mut guard = cache().write().map_err(err)?;
-    guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
+    guard
+        .trusted_certs
+        .retain(|c| !(c.host == host && c.port == port));
     persist(&guard)?;
     Ok(guard.clone())
 }
@@ -609,7 +623,9 @@ pub fn add_ssl_whitelist_host(
             "服务器 {host}:{port} 已启用证书指纹固定信任。为防止指纹校验被绕过，请先在「已信任证书」中移除该记录后再添加白名单。"
         ));
     }
-    guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+    guard
+        .ignored_hosts
+        .retain(|c| !(c.host == host && c.port == port));
     guard.ignored_hosts.push(IgnoredHost {
         host,
         port,
@@ -626,7 +642,9 @@ pub fn add_ssl_whitelist_host(
 pub fn remove_ssl_whitelist_host(host: String, port: u16) -> Result<TlsTrustStore> {
     let host = normalize_host(&host)?;
     let mut guard = cache().write().map_err(err)?;
-    guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+    guard
+        .ignored_hosts
+        .retain(|c| !(c.host == host && c.port == port));
     persist(&guard)?;
     Ok(guard.clone())
 }
@@ -695,8 +713,12 @@ mod tests {
         let wrong_der = b"fake-mitm-cert-der";
         {
             let mut guard = cache().write().unwrap();
-            guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
-            guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+            guard
+                .trusted_certs
+                .retain(|c| !(c.host == host && c.port == port));
+            guard
+                .ignored_hosts
+                .retain(|c| !(c.host == host && c.port == port));
             guard.trusted_certs.push(TrustedCertificate {
                 host: host.into(),
                 port,
@@ -719,8 +741,12 @@ mod tests {
         assert_eq!(is_smtp_host_relaxed(host, port), (false, false));
         {
             let mut guard = cache().write().unwrap();
-            guard.trusted_certs.retain(|c| !(c.host == host && c.port == port));
-            guard.ignored_hosts.retain(|c| !(c.host == host && c.port == port));
+            guard
+                .trusted_certs
+                .retain(|c| !(c.host == host && c.port == port));
+            guard
+                .ignored_hosts
+                .retain(|c| !(c.host == host && c.port == port));
         }
     }
 }

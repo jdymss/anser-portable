@@ -16,10 +16,8 @@ const MAX_SEGMENT_CHARS: usize = 60;
 fn sanitize_segment(raw: &str, fallback: &str) -> String {
     let mut cleaned = String::new();
     for ch in raw.trim().chars() {
-        let forbidden = matches!(
-            ch,
-            '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
-        ) || ch.is_control();
+        let forbidden =
+            matches!(ch, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') || ch.is_control();
         if forbidden {
             cleaned.push('_');
         } else {
@@ -95,8 +93,8 @@ fn date_prefix(date: &str) -> String {
 }
 
 pub fn emails_root(store_root: &Path) -> PathBuf {
-    let physical = archive_location::physical_root(store_root)
-        .unwrap_or_else(|_| store_root.to_path_buf());
+    let physical =
+        archive_location::physical_root(store_root).unwrap_or_else(|_| store_root.to_path_buf());
     physical.join("emails")
 }
 
@@ -187,8 +185,8 @@ pub fn sync_existing_archives(store: &Store) -> Result<usize> {
         }
         list
     };
-    let physical = archive_location::physical_root(&store.root)
-        .unwrap_or_else(|_| store.root.clone());
+    let physical =
+        archive_location::physical_root(&store.root).unwrap_or_else(|_| store.root.clone());
     // 清理早期版本遗留的 IMAP Modified UTF-7 编码文件夹名（如 &UwVnUJcAbEI- -> 包材需求）
     if let Ok(email_root_entries) = fs::read_dir(emails_root(&store.root)) {
         for account_entry in email_root_entries.flatten() {

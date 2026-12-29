@@ -23,9 +23,7 @@ pub struct PortableStatus {
 }
 
 fn detect_from_exe_dir(exe_dir: &Path) -> Option<PathBuf> {
-    let has_flag = FLAG_FILES
-        .iter()
-        .any(|name| exe_dir.join(name).is_file());
+    let has_flag = FLAG_FILES.iter().any(|name| exe_dir.join(name).is_file());
     let data_dir = exe_dir.join(PORTABLE_DATA_DIR);
     if has_flag || data_dir.is_dir() {
         Some(data_dir)

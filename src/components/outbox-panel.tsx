@@ -10,6 +10,7 @@ import {
   History,
   LoaderCircle,
   Clock3,
+  Trash2,
 } from "lucide-react";
 import type { Compose, OutboxRecord } from "@/lib/types";
 import { call } from "@/lib/api";
@@ -357,6 +358,93 @@ export function OutboxPanel({
     }
   }
 
+  function hasActiveUpload(record: OutboxRecord) {
+    return (
+      !!record.serverCopy &&
+      !["completed", "blocked"].includes(record.serverCopy.status)
+    );
+  }
+
+  function canDeleteRecord(record: OutboxRecord) {
+    return (
+      ["sent", "failed", "cancelled", "uncertain"].includes(record.status) &&
+      !hasActiveUpload(record)
+    );
+  }
+
+  function canClearRecord(record: OutboxRecord) {
+    return (
+      ["sent", "failed", "cancelled"].includes(record.status) &&
+      !hasActiveUpload(record)
+    );
+  }
+
+  const clearableCount = records.filter(canClearRecord).length;
+
+  async function removeRecord(record: OutboxRecord) {
+    const uncertain = record.status === "uncertain";
+    if (
+      !(await askConfirmation({
+        title: t("outbox.confirmDeleteRecordTitle"),
+        description: uncertain
+          ? t("outbox.confirmDeleteUncertainDescription")
+          : t("outbox.confirmDeleteRecordDescription"),
+        action: t("outbox.deleteRecord"),
+        destructive: true,
+      }))
+    )
+      return;
+    setBusy(record.id);
+    try {
+      await call("delete_outbox_record", { id: record.id });
+      if (detailsId === record.id) {
+        setDetailsId("");
+        setEditing("");
+      }
+      await refresh();
+      toast.success(t("outbox.deletedRecord"));
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function clearHistory() {
+    if (!clearableCount) {
+      toast.info(t("outbox.noClearableHistory"));
+      return;
+    }
+    if (
+      !(await askConfirmation({
+        title: t("outbox.confirmClearHistoryTitle"),
+        description: t("outbox.confirmClearHistoryDescription"),
+        action: t("outbox.clearHistory"),
+        destructive: true,
+      }))
+    )
+      return;
+    setBusy("clear-all");
+    try {
+      const result = await call<{ deleted: number; kept: number }>(
+        "clear_outbox_history",
+      );
+      await refresh();
+      toast.success(
+        result.kept > 0
+          ? t("outbox.clearedHistoryKept", {
+              value0: result.deleted,
+              value1: result.kept,
+            })
+          : t("outbox.clearedHistory", { value0: result.deleted }),
+      );
+    } catch (error) {
+      toast.error(String(error));
+    } finally {
+      setBusy("");
+    }
+  }
+
   const rows = records.map((record) => {
     const copy = copyText(record);
     return {
@@ -395,22 +483,38 @@ export function OutboxPanel({
         ""
       ),
       actions: (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 px-2 text-xs"
-          aria-label={t("outbox.viewDetails", {
-            value0: record.draft.subject || t("outbox.message.noSubject"),
-          })}
-          onClick={() => {
-            setDetailsId(record.id);
-            setEditing("");
-          }}
-        >
-          <Eye size={13} aria-hidden="true" />
-          {t("outbox.details")}
-        </Button>
+        <div className="flex items-center gap-1">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            aria-label={t("outbox.viewDetails", {
+              value0: record.draft.subject || t("outbox.message.noSubject"),
+            })}
+            onClick={() => {
+              setDetailsId(record.id);
+              setEditing("");
+            }}
+          >
+            <Eye size={13} aria-hidden="true" />
+            {t("outbox.details")}
+          </Button>
+          {canDeleteRecord(record) && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              className="text-muted-foreground hover:text-destructive"
+              disabled={!!busy}
+              title={t("outbox.deleteRecord")}
+              aria-label={t("outbox.deleteRecord")}
+              onClick={() => void removeRecord(record)}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
       ),
     };
   });
@@ -429,11 +533,26 @@ export function OutboxPanel({
           />
           <h1>{t("outbox.sendHistory")}</h1>
         </div>
-        <TaskRefreshButton
-          variant="outline"
-          label={t("common.refresh")}
-          onRefresh={refresh}
-        />
+        <div className="flex items-center gap-2">
+          {records.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={!!busy || !clearableCount}
+              onClick={() => void clearHistory()}
+            >
+              <Trash2 size={14} aria-hidden="true" />
+              {t("outbox.clearHistory")}
+            </Button>
+          )}
+          <TaskRefreshButton
+            variant="outline"
+            label={t("common.refresh")}
+            onRefresh={refresh}
+          />
+        </div>
       </div>
       {failure && records.length > 0 && (
         <p className="form-error" role="alert">
@@ -835,6 +954,18 @@ export function OutboxPanel({
                       onClick={() => void archive(selected)}
                     >
                       {t("outbox.restoreLocalCopy")}
+                    </Button>
+                  )}
+                  {canDeleteRecord(selected) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      disabled={!!busy}
+                      onClick={() => void removeRecord(selected)}
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      {t("outbox.deleteRecord")}
                     </Button>
                   )}
                 </div>

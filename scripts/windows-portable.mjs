@@ -7,7 +7,9 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 const root = process.cwd();
-const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
+const pkg = JSON.parse(
+  fs.readFileSync(path.join(root, "package.json"), "utf8"),
+);
 const version = pkg.version || "0.0.0";
 const releaseDir = path.join(
   root,
@@ -20,7 +22,9 @@ const exePath = path.join(releaseDir, "anser.exe");
 
 if (!fs.existsSync(exePath)) {
   console.error(`未找到编译产物：${exePath}`);
-  console.error("请先在 Windows 环境执行 Tauri release 构建（如 node scripts/windows-build.mjs）。");
+  console.error(
+    "请先在 Windows 环境执行 Tauri release 构建（如 node scripts/windows-build.mjs）。",
+  );
   process.exit(1);
 }
 

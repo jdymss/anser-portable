@@ -9,6 +9,11 @@ mod durable_file;
 mod models {
     pub type Result<T> = std::result::Result<T, String>;
 }
+mod portable {
+    pub fn is_portable() -> bool {
+        false
+    }
+}
 fn main() {
     let result = (|| -> models::Result<()> {
         let path = std::env::args().nth(1).ok_or("需要指定已有本机索引路径")?;

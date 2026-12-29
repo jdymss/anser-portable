@@ -496,8 +496,10 @@ fn smtp(a: &Account, s: &Secret) -> Result<SmtpTransport> {
         crate::tls_trust::is_smtp_host_relaxed(&a.smtp_host, a.smtp_port);
     let custom_cas = crate::tls_trust::custom_ca_pems();
     let pinned_pem = crate::tls_trust::trusted_cert_pem(&a.smtp_host, a.smtp_port);
-    let has_custom_tls =
-        ignore_invalid_cert || ignore_hostname_mismatch || !custom_cas.is_empty() || pinned_pem.is_some();
+    let has_custom_tls = ignore_invalid_cert
+        || ignore_hostname_mismatch
+        || !custom_cas.is_empty()
+        || pinned_pem.is_some();
     let build_smtp_tls = || -> Result<TlsParameters> {
         let mut params_builder = TlsParameters::builder(a.smtp_host.clone());
         for pem in &custom_cas {
