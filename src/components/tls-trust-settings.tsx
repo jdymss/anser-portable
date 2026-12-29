@@ -18,6 +18,9 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { SelectField, SelectOption } from "@/components/ui/select-field";
 import { call, native } from "@/lib/api";
 
 interface TrustedCertificate {
@@ -391,16 +394,16 @@ export function TlsTrustSettings() {
               value={probePort}
               onChange={(e) => setProbePort(e.target.value)}
             />
-            <select
-              className="h-9 rounded-md border bg-background px-2 text-sm sm:col-span-3"
+            <SelectField
+              className="sm:col-span-3"
               value={probeMode}
-              onChange={(e) => setProbeMode(e.target.value)}
+              onValueChange={setProbeMode}
             >
-              <option value="tls">直接 SSL/TLS (993/995/465)</option>
-              <option value="imap_starttls">IMAP STARTTLS (143)</option>
-              <option value="pop_starttls">POP3 STLS (110)</option>
-              <option value="smtp_starttls">SMTP STARTTLS (587/25)</option>
-            </select>
+              <SelectOption value="tls">直接 SSL/TLS (993/995/465)</SelectOption>
+              <SelectOption value="imap_starttls">IMAP STARTTLS (143)</SelectOption>
+              <SelectOption value="pop_starttls">POP3 STLS (110)</SelectOption>
+              <SelectOption value="smtp_starttls">SMTP STARTTLS (587/25)</SelectOption>
+            </SelectField>
             <Button
               className="sm:col-span-2"
               variant="secondary"
@@ -415,7 +418,8 @@ export function TlsTrustSettings() {
             <div className="space-y-2 rounded-md bg-muted/50 p-3 text-xs">
               <div>
                 <span className="font-medium">目标：</span>
-                {probeResult.host}:{probeResult.port}（{probeResult.byteLen} 字节）
+                {probeResult.host}:{probeResult.port}（{probeResult.byteLen}{" "}
+                字节）
               </div>
               <div className="break-all font-mono">
                 <span className="font-sans font-medium">SHA-256 指纹：</span>
@@ -454,8 +458,9 @@ export function TlsTrustSettings() {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                说明：IMAP、POP3 与 HTTPS 代理在握手后强制校验 SHA-256 指纹（白名单无法跳过已固定指纹）；
-                SMTP 与 EWS 仅注入已固定证书 PEM 或自定义 CA 作为信任根，不静默放宽校验。
+                说明：IMAP、POP3 与 HTTPS 代理在握手后强制校验 SHA-256
+                指纹（白名单无法跳过已固定指纹）；SMTP 与 EWS 仅注入已固定证书
+                PEM 或自定义 CA 作为信任根，不静默放宽校验。
               </p>
             </div>
           )}
@@ -540,20 +545,20 @@ export function TlsTrustSettings() {
             </Button>
           </div>
           <div className="flex flex-wrap gap-4 text-xs">
-            <label className="flex items-center gap-2">
+            <Label className="flex items-center gap-2 font-normal">
               <Checkbox
                 checked={ignoreInvalid}
                 onCheckedChange={(v) => setIgnoreInvalid(v === true)}
               />
               忽略无效/自签名/过期证书
-            </label>
-            <label className="flex items-center gap-2">
+            </Label>
+            <Label className="flex items-center gap-2 font-normal">
               <Checkbox
                 checked={ignoreHostname}
                 onCheckedChange={(v) => setIgnoreHostname(v === true)}
               />
               忽略域名不匹配
-            </label>
+            </Label>
           </div>
           {store.ignoredHosts.length > 0 && (
             <div className="space-y-2">
@@ -599,24 +604,24 @@ export function TlsTrustSettings() {
             <div className="text-sm font-medium">
               自定义根证书 CA（{store.customCas.length}）
             </div>
-            <label className="inline-flex cursor-pointer items-center gap-1 text-xs text-primary hover:underline">
+            <Label className="inline-flex cursor-pointer items-center gap-1 text-xs font-normal text-primary hover:underline">
               <Upload className="size-3.5" />
               选择 PEM/CRT 文件
-              <input
+              <Input
                 type="file"
                 accept=".pem,.crt,.cer"
-                className="hidden"
+                className="sr-only"
                 onChange={handleSelectCaFile}
               />
-            </label>
+            </Label>
           </div>
           <Input
             placeholder="根证书名称（如 公司内部 CA）"
             value={caLabel}
             onChange={(e) => setCaLabel(e.target.value)}
           />
-          <textarea
-            className="min-h-20 w-full rounded-md border bg-background p-2 font-mono text-xs"
+          <Textarea
+            className="min-h-20 w-full font-mono text-xs"
             placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
             value={caPem}
             onChange={(e) => setCaPem(e.target.value)}
