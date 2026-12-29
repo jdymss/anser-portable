@@ -400,9 +400,13 @@ export function TlsTrustSettings() {
               onValueChange={setProbeMode}
             >
               <SelectOption value="tls">直接 SSL/TLS (993/995/465)</SelectOption>
-              <SelectOption value="imap_starttls">IMAP STARTTLS (143)</SelectOption>
+              <SelectOption value="imap_starttls">
+                IMAP STARTTLS (143)
+              </SelectOption>
               <SelectOption value="pop_starttls">POP3 STLS (110)</SelectOption>
-              <SelectOption value="smtp_starttls">SMTP STARTTLS (587/25)</SelectOption>
+              <SelectOption value="smtp_starttls">
+                SMTP STARTTLS (587/25)
+              </SelectOption>
             </SelectField>
             <Button
               className="sm:col-span-2"
