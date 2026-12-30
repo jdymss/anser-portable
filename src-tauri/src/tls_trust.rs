@@ -326,6 +326,48 @@ pub fn custom_ca_pems() -> Vec<String> {
         .collect()
 }
 
+/// 判断指定 `host:port` 是否已固定信任证书指纹。
+pub fn has_trusted_cert(host: &str, port: u16) -> bool {
+    let store = snapshot();
+    matching_trusted(&store, host, port).is_some()
+}
+
+/// 为已固定指纹的 SMTP 主机在发信连接前执行只读 TLS/STARTTLS 握手并严格校验 SHA-256 指纹。
+/// 指纹完全一致后，`lettre` 才允许对该次连接放宽自签名与 CN 主机名校验；若证书被替换则直接拒绝。
+pub fn verify_smtp_pinned_certificate(
+    connect_host: &str,
+    connect_port: u16,
+    target_host: &str,
+    target_port: u16,
+    tls_mode: &str,
+) -> Result<()> {
+    if !has_trusted_cert(target_host, target_port) {
+        return Ok(());
+    }
+    let tcp = connect_raw_tcp(connect_host, connect_port)?;
+    let tcp = if tls_mode == "starttls" {
+        negotiate_starttls(tcp, "smtp_starttls")?
+    } else {
+        tcp
+    };
+    let connector = TlsConnector::builder()
+        .danger_accept_invalid_certs(true)
+        .danger_accept_invalid_hostnames(true)
+        .build()
+        .map_err(|e| format!("初始化 SMTP 证书指纹校验失败：{e}"))?;
+    let stream = connector
+        .connect(target_host, tcp)
+        .map_err(|e| format!("SMTP 证书指纹校验握手失败（{target_host}:{target_port}）：{e}"))?;
+    let cert = stream
+        .peer_certificate()
+        .map_err(|e| format!("读取 SMTP 远端证书失败（{target_host}:{target_port}）：{e}"))?
+        .ok_or_else(|| format!("SMTP 服务器未返回 TLS 证书（{target_host}:{target_port}）"))?;
+    let der = cert
+        .to_der()
+        .map_err(|e| format!("解析 SMTP 远端证书失败（{target_host}:{target_port}）：{e}"))?;
+    verify_der_fingerprint(&der, target_host, target_port)
+}
+
 /// 返回指定 `host:port` 已固定信任的证书 PEM（若有）。
 pub fn trusted_cert_pem(host: &str, port: u16) -> Option<String> {
     let store = snapshot();
@@ -365,8 +407,8 @@ pub fn apply_reqwest_tls(
 }
 
 /// 为 `lettre` SMTP 传输层按 `host:port` 判断是否显式加入忽略白名单。
-/// 注意：`lettre` 同步 `SmtpTransport` 不暴露握手后 `peer_certificate`，因此不能对仅固定指纹
-/// 的主机直接关闭 TLS 校验；已固定证书应通过 `trusted_cert_pem` + `custom_ca_pems` 注入信任根。
+/// 注意：已固定指纹的主机此处始终返回 `(false, false)`，防止绕过指纹校验；
+/// 仅在 `verify_smtp_pinned_certificate` 校验 SHA-256 指纹通过后，才允许该次连接放宽证书/CN 校验。
 pub fn is_smtp_host_relaxed(host: &str, port: u16) -> (bool, bool) {
     let store = snapshot();
     if matching_trusted(&store, host, port).is_some() {
@@ -736,6 +778,7 @@ mod tests {
                 added_at: now_rfc3339(),
             });
         }
+        assert!(has_trusted_cert(host, port));
         assert!(verify_der_fingerprint(expected_der, host, port).is_ok());
         assert!(verify_der_fingerprint(wrong_der, host, port).is_err());
         assert_eq!(is_smtp_host_relaxed(host, port), (false, false));

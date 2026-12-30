@@ -55,6 +55,8 @@ jobs:
         run: node scripts/windows-build.mjs
 
       - name: Build Windows portable archive
+        env:
+          ANSER_BUILD_NUMBER: ${{ github.run_number }}
         run: node scripts/windows-portable.mjs
 
       - name: Read app version
@@ -65,15 +67,24 @@ jobs:
           $ver = $pkg.version
           $runNum = $env:GITHUB_RUN_NUMBER
           $shortSha = $env:GITHUB_SHA.Substring(0, 7)
+          $fullVer = "$ver-b$runNum"
+          $nsisDir = "src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis"
+          Get-ChildItem -Path $nsisDir -Filter "*-setup.exe" | ForEach-Object {
+            $targetName = "Anser_${fullVer}_x64-setup.exe"
+            if ($_.Name -ne $targetName) {
+              Rename-Item -Path $_.FullName -NewName $targetName -Force
+            }
+          }
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          "tag=v$ver-b$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "full_version=$fullVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$fullVer" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "run_num=$runNum" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "sha=$shortSha" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Anser-Windows-x64-portable-${{ steps.meta.outputs.version }}
+          name: Anser-Windows-x64-${{ steps.meta.outputs.full_version }}
           path: |
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/portable/*.zip
             src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
@@ -84,15 +95,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: Anser 定制版 v${{ steps.meta.outputs.version }}-b${{ steps.meta.outputs.run_num }}（${{ steps.meta.outputs.sha }}）
+          name: Anser 定制版 v${{ steps.meta.outputs.full_version }}（${{ steps.meta.outputs.sha }}）
           body: |
             自动编译同步产物（提交 `${{ steps.meta.outputs.sha }}`）：
-            - **绿色便携版**：`Anser-Portable-${{ steps.meta.outputs.version }}-win-x64.zip`（解压后直接运行 `anser.exe`，数据自动保存在 `./data/`）
-            - **标准安装版**：`*-setup.exe`
+            - **绿色便携版**：`Anser-Portable-${{ steps.meta.outputs.full_version }}-win-x64.zip`（解压后直接运行 `anser.exe`，数据自动保存在 `./data/`）
+            - **标准安装版**：`Anser_${{ steps.meta.outputs.full_version }}_x64-setup.exe`
 
             基于原作者 **[ansermail/anser](https://github.com/ansermail/anser)**（完整保留原项目全部功能，含 AI/翻译、默认本地 `.eml` 自动存档等）：
             - 新增 **Windows 绿色便携模式**（`portable.flag` + `./data/` 全数据随身保存）
             - 新增 **应用内探测与固定信任证书（SHA-256 Pinning）、忽略 SSL/证书错误白名单与自定义根证书 CA**
+            - 更新检测源已切换至本仓库，按版本号与构建号自动识别更新
           draft: false
           prerelease: false
           make_latest: "true"

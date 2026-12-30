@@ -10,7 +10,12 @@ const root = process.cwd();
 const pkg = JSON.parse(
   fs.readFileSync(path.join(root, "package.json"), "utf8"),
 );
-const version = pkg.version || "0.0.0";
+const baseVersion = pkg.version || "0.0.0";
+const rawBuild = String(process.env.ANSER_BUILD_NUMBER || "").trim();
+const version =
+  /^\d+$/.test(rawBuild) && Number(rawBuild) > 0
+    ? `${baseVersion}-b${rawBuild}`
+    : baseVersion;
 const releaseDir = path.join(
   root,
   "src-tauri",

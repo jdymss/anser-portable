@@ -359,10 +359,15 @@ fn github_client() -> Result<reqwest::Client> {
     }
     builder.build().map_err(|_| "无法初始化更新检查请求".into())
 }
+
+pub(crate) fn app_display_version() -> String {
+    current_display_version(env!("CARGO_PKG_VERSION"), current_build_number())
+}
+
 /// 返回当前客户端展示版本号（注入 `ANSER_BUILD_NUMBER` 时带 `-b<构建号>`，如 `0.1.63-b19`）。
 #[tauri::command]
 pub fn get_app_display_version() -> String {
-    current_display_version(env!("CARGO_PKG_VERSION"), current_build_number())
+    app_display_version()
 }
 
 /// Check `jdymss/anser-portable` public Releases without requiring signing keys

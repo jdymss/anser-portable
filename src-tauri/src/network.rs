@@ -484,6 +484,10 @@ pub fn sync_inbox_session<T: std::io::Read + Write>(
 fn is_smtp_auth_mechanism_error(text: &str) -> bool {
     text.contains("No compatible authentication mechanism was found")
 }
+/// 认证机制不兼容与 TLS/证书握手失败均发生在 MAIL FROM 之前，确定未发送，不应标为 uncertain。
+fn is_smtp_pre_submission_error(text: &str) -> bool {
+    is_smtp_auth_mechanism_error(text) || crate::tls_trust::is_certificate_error_message(text)
+}
 fn format_smtp_auth_error(text: &str) -> String {
     if is_smtp_auth_mechanism_error(text) {
         format!(
@@ -498,14 +502,36 @@ fn smtp_hello_name() -> lettre::transport::smtp::extension::ClientId {
     ClientId::Domain("localhost".into())
 }
 fn smtp(a: &Account, s: &Secret) -> Result<SmtpTransport> {
+    let (mut ignore_invalid_cert, mut ignore_hostname_mismatch) =
+        crate::tls_trust::is_smtp_host_relaxed(&a.smtp_host, a.smtp_port);
+    if crate::tls_trust::has_trusted_cert(&a.smtp_host, a.smtp_port) {
+        // proxy::route() 为单次转发隧道，证书预校验需独立申请一次路由，避免消耗正式发信隧道。
+        let probe_route = crate::proxy::route(&a.smtp_host, a.smtp_port).map_err(|e| {
+            format!(
+                "建立 SMTP 证书校验代理路由失败（{}:{}）：{e}",
+                a.smtp_host, a.smtp_port
+            )
+        })?;
+        let (connect_host, connect_port) = match probe_route {
+            Some(local_port) => ("127.0.0.1", local_port),
+            None => (a.smtp_host.as_str(), a.smtp_port),
+        };
+        crate::tls_trust::verify_smtp_pinned_certificate(
+            connect_host,
+            connect_port,
+            &a.smtp_host,
+            a.smtp_port,
+            &a.smtp_tls,
+        )?;
+        ignore_invalid_cert = true;
+        ignore_hostname_mismatch = true;
+    }
     let route = crate::proxy::route(&a.smtp_host, a.smtp_port).map_err(|e| {
         format!(
             "建立 SMTP 代理路由失败（{}:{}）：{e}",
             a.smtp_host, a.smtp_port
         )
     })?;
-    let (ignore_invalid_cert, ignore_hostname_mismatch) =
-        crate::tls_trust::is_smtp_host_relaxed(&a.smtp_host, a.smtp_port);
     let custom_cas = crate::tls_trust::custom_ca_pems();
     let pinned_pem = crate::tls_trust::trusted_cert_pem(&a.smtp_host, a.smtp_port);
     let has_custom_tls = ignore_invalid_cert
@@ -2716,23 +2742,23 @@ pub fn send(store: &Store, c: &Compose) -> Result<String> {
         )
         .map_err(err)?;
         if let Err(error) = transport.send_raw(&envelope, &raw) {
-            let status = if error.is_permanent() || error.is_transient() {
+            let text = error.to_string();
+            let status = if error.is_permanent()
+                || error.is_transient()
+                || is_smtp_pre_submission_error(&text)
+            {
                 "failed"
             } else {
                 "uncertain"
             };
+            let message = format_smtp_auth_error(&text);
             db.execute(
                 "UPDATE outbox SET status=?2,error=?3,updated_at=?4 WHERE id=?1",
-                rusqlite::params![
-                    c.id,
-                    status,
-                    error.to_string(),
-                    chrono::Utc::now().to_rfc3339()
-                ],
+                rusqlite::params![c.id, status, message, chrono::Utc::now().to_rfc3339()],
             )
             .map_err(err)?;
             return Err(format!(
-                "发送未完成：{error}。草稿和发送记录已保留，请检查发送记录。"
+                "发送未完成：{message}。草稿和发送记录已保留，请检查发送记录。"
             ));
         }
         store.confirm_smtp(&a, &c.id)?;
@@ -2766,7 +2792,7 @@ pub fn send(store: &Store, c: &Compose) -> Result<String> {
                 let text = error.to_string();
                 let status = if error.is_permanent()
                     || error.is_transient()
-                    || is_smtp_auth_mechanism_error(&text)
+                    || is_smtp_pre_submission_error(&text)
                 {
                     "failed"
                 } else {
@@ -2944,7 +2970,7 @@ pub fn send_scheduled(
         transport.send_raw(envelope, raw).map(|_| ()).map_err(|e| {
             let text = e.to_string();
             let status =
-                if e.is_permanent() || e.is_transient() || is_smtp_auth_mechanism_error(&text) {
+                if e.is_permanent() || e.is_transient() || is_smtp_pre_submission_error(&text) {
                     "failed"
                 } else {
                     "uncertain"
@@ -11258,8 +11284,12 @@ mod saving_inventory_tests {
     fn smtp_auth_mechanism_error_is_detected_and_explained() {
         let raw = "internal client error: No compatible authentication mechanism was found";
         assert!(is_smtp_auth_mechanism_error(raw));
+        assert!(is_smtp_pre_submission_error(raw));
+        assert!(is_smtp_pre_submission_error(
+            "Connection error: 憑證的 CN 名稱不符合傳遞值。 (os error -2146762481)"
+        ));
         let formatted = format_smtp_auth_error(raw);
         assert!(formatted.contains("允许免认证 SMTP 中继"));
-        assert!(!is_smtp_auth_mechanism_error("connection timed out"));
+        assert!(!is_smtp_pre_submission_error("connection timed out"));
     }
 }

@@ -468,9 +468,9 @@ export function TlsTrustSettings() {
                 </Button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                说明：IMAP、POP3 与 HTTPS 代理在握手后强制校验 SHA-256
-                指纹（白名单无法跳过已固定指纹）；SMTP 与 EWS 仅注入已固定证书
-                PEM 或自定义 CA 作为信任根，不静默放宽校验。
+                说明：IMAP、POP3、SMTP 与 HTTPS 代理均在连接时强制校验 SHA-256
+                固定指纹（白名单无法跳过已固定指纹）；EWS 仅注入自定义 CA
+                作为信任根，不静默放宽校验。
               </p>
             </div>
           )}

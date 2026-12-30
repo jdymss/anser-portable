@@ -2763,7 +2763,7 @@ pub fn run() {
                 "startup",
                 &format!(
                     "Anser {} starting on {}/{}",
-                    env!("CARGO_PKG_VERSION"),
+                    crate::update_history::app_display_version(),
                     std::env::consts::OS,
                     std::env::consts::ARCH
                 ),
@@ -3330,8 +3330,8 @@ pub fn run() {
                         .and_then(|window| window.is_visible().ok())
                         .unwrap_or(false);
                     let _ = state.store.log(&format!(
-                        "雁信 {} 启动完成，主窗口{}",
-                        app.package_info().version,
+                        "Anser {} 启动完成，主窗口{}",
+                        crate::update_history::app_display_version(),
                         if visible { "已显示" } else { "尚未显示" }
                     ));
                 }

@@ -296,7 +296,10 @@ pub fn build_report(store: &Store) -> Result<String> {
     let now_local = chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
     let now_utc = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     out.push_str("# Anser Diagnostic Log (Redacted)\n");
-    out.push_str(&format!("App Version: {}\n", env!("CARGO_PKG_VERSION")));
+    out.push_str(&format!(
+        "App Version: {}\n",
+        crate::update_history::app_display_version()
+    ));
     out.push_str(&format!(
         "Platform: {} / {}\n",
         std::env::consts::OS,
