@@ -225,19 +225,26 @@ export function ExternalMailWindow() {
     if (!document) return;
     const filename = name.split(/[\\/]/).pop() || t("reader.print.attachments");
     const path = await save({ defaultPath: filename });
-    if (path)
-      await invoke("save_eml_attachment", {
+    if (path) {
+      const notice = await invoke<string | null>("save_eml_attachment", {
         token: document.token,
         index,
         path,
       });
+      if (typeof notice === "string" && notice) {
+        toast.info(notice, { duration: 9000 });
+      }
+    }
   }
   async function previewAttachment(index: number) {
     if (!document) return;
-    await invoke("preview_eml_attachment", {
+    const notice = await invoke<string | null>("preview_eml_attachment", {
       token: document.token,
       index,
     });
+    if (typeof notice === "string" && notice) {
+      toast.info(notice, { duration: 9000 });
+    }
   }
   if (!native) return null;
   const content = (

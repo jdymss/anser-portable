@@ -34,6 +34,31 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     result
 }
 
+/// 直接以目标扩展名创建并写入用户附件保存/预览文件（不经 `.tmp` 重命名）。
+/// 兼容 Windows 企业终端透明加密驱动（DLP Minifilter）按创建时扩展名挂载受控流上下文，
+/// 避免 `.tmp -> .ppt` 重命名触发二次加密或丢失透明解密上下文。
+pub fn write_user_file(path: &Path, data: &[u8]) -> Result<()> {
+    let parent = path.parent().ok_or("无效路径")?;
+    fs::create_dir_all(parent).map_err(err)?;
+    let existed = path.exists();
+    let write = || -> Result<()> {
+        let mut f = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(path)
+            .map_err(err)?;
+        f.write_all(data).map_err(err)?;
+        f.sync_all().map_err(err)?;
+        Ok(())
+    };
+    let result = write();
+    if result.is_err() && !existed {
+        let _ = fs::remove_file(path);
+    }
+    result
+}
+
 #[cfg(test)]
 mod publication_tests {
     #[test]
@@ -422,34 +447,194 @@ fn is_attachment(p: &ParsedMail) -> bool {
     filename(p).is_some()
         || p.get_content_disposition().disposition == mailparse::DispositionType::Attachment
 }
-// Repair only well-defined Base64 variants; never discard arbitrary symbols
-// from damaged attachments, since that could silently change their bytes.
+fn decode_lenient_base64(raw: &[u8]) -> std::result::Result<Vec<u8>, base64::DecodeError> {
+    let normalized: Vec<u8> = raw
+        .iter()
+        .copied()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| match b {
+            b'-' => b'+',
+            b'_' => b'/',
+            other => other,
+        })
+        .collect();
+    let engine = base64::engine::general_purpose::GeneralPurpose::new(
+        &base64::alphabet::STANDARD,
+        base64::engine::general_purpose::GeneralPurposeConfig::new()
+            .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
+    );
+    engine.decode(normalized)
+}
+
+fn decode_uuencode(raw: &[u8]) -> Result<Vec<u8>> {
+    let mut started = false;
+    let mut finished = false;
+    let mut out = Vec::new();
+    for line in raw.split(|b| *b == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let trimmed = line.trim_ascii();
+        if !started {
+            if trimmed.starts_with(b"begin ") && trimmed.len() >= 10 {
+                started = true;
+            }
+            continue;
+        }
+        if trimmed == b"end" {
+            finished = true;
+            break;
+        }
+        if line.is_empty() || line == b"`" || line == b" " {
+            continue;
+        }
+        let count = ((line[0].wrapping_sub(32)) & 0x3f) as usize;
+        if count == 0 {
+            continue;
+        }
+        let payload = &line[1..];
+        let mut produced = 0usize;
+        let mut idx = 0usize;
+        while produced < count {
+            let v = |offset: usize| -> u8 {
+                payload
+                    .get(idx + offset)
+                    .map(|c| (c.wrapping_sub(32)) & 0x3f)
+                    .unwrap_or(0)
+            };
+            let (v0, v1, v2, v3) = (v(0), v(1), v(2), v(3));
+            let triple = [(v0 << 2) | (v1 >> 4), (v1 << 4) | (v2 >> 2), (v2 << 6) | v3];
+            let take = (count - produced).min(3);
+            out.extend_from_slice(&triple[..take]);
+            produced += take;
+            idx += 4;
+        }
+    }
+    if started && finished {
+        Ok(out)
+    } else {
+        Err("无效的 uuencode 附件编码".into())
+    }
+}
+
+fn matches_expected_binary_magic(ext: &str, decoded: &[u8]) -> bool {
+    match ext {
+        "ppt" | "pps" | "doc" | "xls" => {
+            decoded.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
+                || decoded.starts_with(b"PK\x03\x04")
+        }
+        "pptx" | "ppsx" | "docx" | "xlsx" | "zip" => decoded.starts_with(b"PK\x03\x04"),
+        "pdf" => decoded.starts_with(b"%PDF-"),
+        "png" => decoded.starts_with(b"\x89PNG\r\n\x1a\n"),
+        "jpg" | "jpeg" => decoded.starts_with(b"\xff\xd8\xff"),
+        "gif" => decoded.starts_with(b"GIF87a") || decoded.starts_with(b"GIF89a"),
+        _ => false,
+    }
+}
+
+fn recover_unlabeled_binary_payload(p: &ParsedMail<'_>, raw: &[u8]) -> Option<Vec<u8>> {
+    if p.ctype.mimetype.to_ascii_lowercase().starts_with("text/") || raw.len() < 32 {
+        return None;
+    }
+    let name = filename(p)?;
+    let ext = Path::new(&name)
+        .extension()
+        .and_then(|s| s.to_str())?
+        .to_ascii_lowercase();
+    if !matches!(
+        ext.as_str(),
+        "ppt"
+            | "pps"
+            | "pptx"
+            | "ppsx"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "zip"
+            | "pdf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+    ) {
+        return None;
+    }
+    let trimmed = raw.trim_ascii();
+    if trimmed.starts_with(b"begin ") {
+        if let Ok(decoded) = decode_uuencode(trimmed) {
+            if matches_expected_binary_magic(&ext, &decoded) {
+                return Some(decoded);
+            }
+        }
+    }
+    let all_base64_ascii = !trimmed.is_empty()
+        && trimmed.iter().all(|b| {
+            b.is_ascii_alphanumeric()
+                || matches!(*b, b'+' | b'/' | b'=' | b'-' | b'_')
+                || b.is_ascii_whitespace()
+        });
+    if all_base64_ascii {
+        if let Ok(decoded) = decode_lenient_base64(trimmed) {
+            if matches_expected_binary_magic(&ext, &decoded) {
+                return Some(decoded);
+            }
+        }
+    }
+    None
+}
+
+// Repair only well-defined Base64/transfer-encoding variants; never discard
+// arbitrary symbols from damaged attachments, since that could silently change
+// their bytes.
 pub fn decoded_bytes(p: &ParsedMail<'_>) -> Result<Vec<u8>> {
-    p.get_body_raw().map_err(err).or_else(|original| {
-        let mailparse::body::Body::Base64(body) = p.get_body_encoded() else {
-            return Err(original);
-        };
-        let compact: Vec<u8> = body
-            .get_raw()
-            .iter()
-            .copied()
-            .filter(|b| !b.is_ascii_whitespace())
-            .collect();
-        let normalized: Vec<u8> = compact
-            .iter()
-            .map(|b| match b {
-                b'-' => b'+',
-                b'_' => b'/',
-                other => *other,
-            })
-            .collect();
-        let engine = base64::engine::general_purpose::GeneralPurpose::new(
-            &base64::alphabet::STANDARD,
-            base64::engine::general_purpose::GeneralPurposeConfig::new()
-                .with_decode_padding_mode(base64::engine::DecodePaddingMode::Indifferent),
-        );
-        engine.decode(normalized).map_err(|_| original)
-    })
+    let raw_cte = p
+        .headers
+        .get_first_value("Content-Transfer-Encoding")
+        .unwrap_or_default();
+    let trimmed_cte = raw_cte.trim();
+    let normalized_cte = trimmed_cte
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .trim_matches(['"', '\''])
+        .to_ascii_lowercase();
+    let standard_handled_by_mailparse = trimmed_cte.eq_ignore_ascii_case("base64")
+        || trimmed_cte.eq_ignore_ascii_case("quoted-printable");
+
+    match p.get_body_raw().map_err(err) {
+        Ok(bytes) => {
+            if !standard_handled_by_mailparse {
+                match normalized_cte.as_str() {
+                    "base64" | "x-base64" => {
+                        return decode_lenient_base64(&bytes).map_err(err);
+                    }
+                    "quoted-printable" | "x-quoted-printable" => {
+                        let mut synthetic =
+                            b"Content-Transfer-Encoding: quoted-printable\r\n\r\n".to_vec();
+                        synthetic.extend_from_slice(&bytes);
+                        let parsed = mailparse::parse_mail(&synthetic).map_err(err)?;
+                        return parsed.get_body_raw().map_err(err);
+                    }
+                    "uuencode" | "x-uuencode" | "uue" | "x-uue" => {
+                        return decode_uuencode(&bytes);
+                    }
+                    "" | "7bit" | "8bit" | "binary" => {
+                        if let Some(recovered) = recover_unlabeled_binary_payload(p, &bytes) {
+                            return Ok(recovered);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(bytes)
+        }
+        Err(original) => {
+            let mailparse::body::Body::Base64(body) = p.get_body_encoded() else {
+                return Err(original);
+            };
+            decode_lenient_base64(body.get_raw()).map_err(|_| original)
+        }
+    }
 }
 fn decoded_text(p: &ParsedMail<'_>) -> Result<String> {
     if let Ok(text) = p.get_body() {
@@ -890,4 +1075,61 @@ pub(crate) fn attachment_metadata(raw: &[u8]) -> Result<Vec<AttachmentInfo>> {
         });
     }
     Ok(attachments)
+}
+
+#[cfg(test)]
+mod attachment_compat_tests {
+    use super::*;
+
+    #[test]
+    fn write_user_file_writes_directly_without_temp_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("附件3 包材SOP.ppt");
+        write_user_file(&target, b"ppt-v1").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"ppt-v1");
+        write_user_file(&target, b"ppt-v2-updated").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"ppt-v2-updated");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn decoded_bytes_handles_quoted_cte_uuencode_and_unlabeled_base64_office() {
+        let ole_payload = [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".as_slice(), &[0x5au8; 64]].concat();
+        let b64 = STANDARD.encode(&ole_payload);
+
+        let quoted_cte = format!(
+            concat!(
+                "Content-Type: application/vnd.ms-powerpoint; name=\"sop.ppt\"\r\n",
+                "Content-Disposition: attachment; filename=\"sop.ppt\"\r\n",
+                "Content-Transfer-Encoding: \"base64\"; mode=archive\r\n\r\n",
+                "{}\r\n"
+            ),
+            b64
+        );
+        let parsed = mailparse::parse_mail(quoted_cte.as_bytes()).unwrap();
+        assert_eq!(decoded_bytes(&parsed).unwrap(), ole_payload);
+
+        let unlabeled = format!(
+            concat!(
+                "Content-Type: application/vnd.ms-powerpoint; name=\"sop.ppt\"\r\n",
+                "Content-Disposition: attachment; filename=\"sop.ppt\"\r\n\r\n",
+                "{}\r\n"
+            ),
+            b64
+        );
+        let parsed_unlabeled = mailparse::parse_mail(unlabeled.as_bytes()).unwrap();
+        assert_eq!(decoded_bytes(&parsed_unlabeled).unwrap(), ole_payload);
+
+        let uue = concat!(
+            "Content-Type: application/octet-stream; name=\"hello.bin\"\r\n",
+            "Content-Disposition: attachment; filename=\"hello.bin\"\r\n",
+            "Content-Transfer-Encoding: x-uuencode\r\n\r\n",
+            "begin 644 hello.bin\r\n",
+            "%2&5L;&\\`\r\n",
+            "`\r\n",
+            "end\r\n"
+        );
+        let parsed_uue = mailparse::parse_mail(uue.as_bytes()).unwrap();
+        assert_eq!(decoded_bytes(&parsed_uue).unwrap(), b"Hello");
+    }
 }

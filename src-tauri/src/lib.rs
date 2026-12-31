@@ -1893,20 +1893,49 @@ async fn export_mail(state: tauri::State<'_, AppState>, id: String, path: String
     .await
     .map_err(err)?
 }
+fn attachment_preview_cache_dir(
+    store: &store::Store,
+    app: &tauri::AppHandle,
+) -> Result<std::path::PathBuf> {
+    if portable::is_portable() {
+        Ok(store.root.join("cache").join("attachment-previews"))
+    } else {
+        Ok(app
+            .path()
+            .app_cache_dir()
+            .map_err(err)?
+            .join("attachment-previews"))
+    }
+}
 #[tauri::command]
 async fn save_attachment(
     state: tauri::State<'_, AppState>,
     id: String,
     index: usize,
     path: String,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let store = state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| -> Result<()> {
+        let result = (|| -> Result<Option<String>> {
             let raw = store.message_raw(&store.mail(&id)?)?;
             let decrypted = openpgp::decrypted_mime_for_attachments(&store, &raw)?;
             let effective = decrypted.as_deref().unwrap_or(&raw);
-            archive::atomic_write(Path::new(&path), &archive::attachment(effective, index)?)
+            let bytes = archive::attachment(effective, index)?;
+            let target = Path::new(&path);
+            archive::write_user_file(target, &bytes)?;
+            let name = target
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            let notice = attachment_preview::inspect_document_notice(name, &bytes);
+            if let Some(msg) = &notice {
+                store.log_diagnostic(
+                    "WARN",
+                    "attachment",
+                    &format!("save_attachment notice: mailId={id} index={index} {msg}"),
+                );
+            }
+            Ok(notice)
         })();
         if let Err(error) = &result {
             store.log_diagnostic(
@@ -1926,21 +1955,26 @@ async fn preview_attachment(
     app: tauri::AppHandle,
     id: String,
     index: usize,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let store = state.store.clone();
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(err)?
-        .join("attachment-previews");
+    let cache = attachment_preview_cache_dir(&store, &app)?;
     tauri::async_runtime::spawn_blocking(move || {
-        let result = (|| -> Result<()> {
+        let result = (|| -> Result<Option<String>> {
             let mail = store.mail(&id)?;
             let raw = store.message_raw(&mail)?;
             let decrypted = openpgp::decrypted_mime_for_attachments(&store, &raw)?;
             let effective = decrypted.as_deref().unwrap_or(&raw);
+            let notice = attachment_preview::inspect_raw_attachment_notice(effective, index);
             let path = attachment_preview::prepare(&cache, effective, index)?;
-            open::that(path).map_err(|e| format!("无法打开附件，请确认已安装对应应用：{e}"))
+            if let Some(msg) = &notice {
+                store.log_diagnostic(
+                    "WARN",
+                    "attachment",
+                    &format!("preview_attachment notice: mailId={id} index={index} {msg}"),
+                );
+            }
+            open::that(path).map_err(|e| format!("无法打开附件，请确认已安装对应应用：{e}"))?;
+            Ok(notice)
         })();
         if let Err(error) = &result {
             store.log_diagnostic(
@@ -2324,19 +2358,17 @@ async fn preview_eml_attachment(
     app: tauri::AppHandle,
     token: String,
     index: usize,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let raw = state.raw(&token)?;
     let store = app_state.store.clone();
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(err)?
-        .join("attachment-previews");
+    let cache = attachment_preview_cache_dir(&store, &app)?;
     tauri::async_runtime::spawn_blocking(move || {
         let decrypted = openpgp::decrypted_mime_for_attachments(&store, &raw)?;
         let effective = decrypted.as_deref().unwrap_or(&raw);
+        let notice = attachment_preview::inspect_raw_attachment_notice(effective, index);
         let path = attachment_preview::prepare(&cache, effective, index)?;
-        open::that(path).map_err(|e| format!("无法打开附件，请确认已安装对应应用：{e}"))
+        open::that(path).map_err(|e| format!("无法打开附件，请确认已安装对应应用：{e}"))?;
+        Ok(notice)
     })
     .await
     .map_err(err)?
@@ -2348,7 +2380,7 @@ async fn save_eml_attachment(
     token: String,
     index: usize,
     path: String,
-) -> Result<()> {
+) -> Result<Option<String>> {
     let docs = state.inner().clone();
     let store = app_state.store.clone();
     tauri::async_runtime::spawn_blocking(move || {

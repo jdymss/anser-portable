@@ -166,9 +166,7 @@ function ReleaseNotes({ body, native }: { body: string; native: boolean }) {
     if (url)
       void invoke("open_mail_link", { url }).catch((error) =>
         toast.error(
-          t("update.openReleaseNotesLink", {
-            value0: String(error),
-          }),
+          t("update.openReleaseNotesLink", { value0: String(error) }),
         ),
       );
   };

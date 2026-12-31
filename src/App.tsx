@@ -2388,8 +2388,15 @@ export default function App({
     const path = await save({ defaultPath: name.replace(/[\\/]/g, "-") });
     if (path)
       try {
-        await call("save_attachment", { id: mail.id, index, path });
+        const notice = await call<string | null>("save_attachment", {
+          id: mail.id,
+          index,
+          path,
+        });
         toast.success(t("app.attachmentSaved"));
+        if (typeof notice === "string" && notice) {
+          toast.info(notice, { duration: 9000 });
+        }
       } catch (e) {
         toast.error(String(e));
       }

@@ -231,6 +231,7 @@ impl EmlFiles {
     #[cfg(test)]
     pub fn save_attachment(&self, token: &str, index: usize, path: &Path) -> Result<()> {
         self.save_attachment_with_store(token, index, path, None)
+            .map(|_| ())
     }
     pub fn save_attachment_with_store(
         &self,
@@ -238,7 +239,7 @@ impl EmlFiles {
         index: usize,
         path: &Path,
         store: Option<&crate::store::Store>,
-    ) -> Result<()> {
+    ) -> Result<Option<String>> {
         let docs = self.documents.lock().map_err(err)?;
         let raw = match &docs.current {
             Some((current, raw)) if current == token => raw.clone(),
@@ -260,7 +261,13 @@ impl EmlFiles {
             None
         };
         let effective = decrypted.as_deref().unwrap_or(&raw);
-        archive::atomic_write(path, &archive::attachment(effective, index)?)
+        let bytes = archive::attachment(effective, index)?;
+        archive::write_user_file(path, &bytes)?;
+        let display_name = path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or_default();
+        Ok(crate::attachment_preview::inspect_document_notice(display_name, &bytes))
     }
     pub fn close(&self, token: &str) -> Result<()> {
         let mut docs = self.documents.lock().map_err(err)?;

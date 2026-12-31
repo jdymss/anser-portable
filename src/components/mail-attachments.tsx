@@ -118,7 +118,15 @@ export function MailAttachments({
     try {
       if (action === "preview") {
         if (onPreview) await onPreview(index, name);
-        else await call("preview_attachment", { id: mailId, index });
+        else {
+          const notice = await call<string | null>("preview_attachment", {
+            id: mailId,
+            index,
+          });
+          if (typeof notice === "string" && notice) {
+            toast.info(notice, { duration: 9000 });
+          }
+        }
       } else await onDownload(index, name);
     } catch (error) {
       toast.error(String(error));
