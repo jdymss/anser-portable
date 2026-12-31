@@ -267,7 +267,10 @@ impl EmlFiles {
             .file_name()
             .and_then(|s| s.to_str())
             .unwrap_or_default();
-        Ok(crate::attachment_preview::inspect_document_notice(display_name, &bytes))
+        Ok(crate::attachment_preview::inspect_document_notice(
+            display_name,
+            &bytes,
+        ))
     }
     pub fn close(&self, token: &str) -> Result<()> {
         let mut docs = self.documents.lock().map_err(err)?;

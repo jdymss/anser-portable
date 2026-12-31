@@ -1094,7 +1094,11 @@ mod attachment_compat_tests {
 
     #[test]
     fn decoded_bytes_handles_quoted_cte_uuencode_and_unlabeled_base64_office() {
-        let ole_payload = [b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".as_slice(), &[0x5au8; 64]].concat();
+        let ole_payload = [
+            b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".as_slice(),
+            &[0x5au8; 64],
+        ]
+        .concat();
         let b64 = STANDARD.encode(&ole_payload);
 
         let quoted_cte = format!(
